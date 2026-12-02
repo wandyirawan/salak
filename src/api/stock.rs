@@ -1,0 +1,315 @@
+//! Route stok — parity API duwet TUI (tiket #6). Bentuk request/response
+//! diporting dari totem (branch `totem`) sejauh duwet memakainya:
+//!
+//! | Route | Duwet | Catatan parity |
+//! |---|---|---|
+//! | `POST /stock-in` | ✅ | request `{sku, quantity, warehouse_id, reference_id}` |
+//! | `POST /stock-out` | ✅ | idem; error `{"detail":"Insufficient stock"}` 400 |
+//! | `GET /inventory?sku=` | ✅ | array of `{sku, location, qty, real_qty}` |
+//! | `GET /inventory/transactions?limit=` | ✅ | array baris compat duwet |
+//!
+//! Product master (products/categories/warehouses) TIDAK di sini — milik
+//! katalog (tiket #2, granate). Tab Products/Categories/Warehouses duwet
+//! harus menunjuk katalog, bukan salak.
+//!
+//! Shim compat yang disengaja (lihat komentar `compat` di bawah):
+//! * `warehouse_id` (angka duwet) dipetakan 1:1 ke `location` teks salak.
+//! * Baris transactions menyertakan `id`/`product_id`/`warehouse_id`
+//!   numerik agar parser ketat duwet (`TransactionRow`) lolos; identitas
+//!   nyata ada di `movement_id`, kaki lokasi di `location_from`/`to`.
+//!
+//! Aturan dependency: handler hanya memanggil `domain/` — tidak ada SQL
+//! langsung dan tidak ada penulisan stock di luar movement.
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::domain::stock::{self, DomainError};
+use crate::state::AppState;
+
+/// Aktor sementara sebelum auth (#7). #7 menggantinya dengan sub JWT.
+const WHO: &str = "system:duwet";
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/stock-in", post(stock_in))
+        .route("/stock-out", post(stock_out))
+        .route("/inventory", get(inventory))
+        .route("/inventory/transactions", get(transactions))
+}
+
+/// Error api → JSON `{"detail": "..."}` — bentuk FastAPI totem yang duwet
+/// tampilkan apa adanya di status bar.
+struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "detail": self.1 }))).into_response()
+    }
+}
+
+impl From<DomainError> for ApiError {
+    fn from(e: DomainError) -> Self {
+        let (status, detail) = match &e {
+            // Teks persis totem: duwet menampilkan body mentah.
+            DomainError::InsufficientStock { .. } => {
+                (StatusCode::BAD_REQUEST, "Insufficient stock".into())
+            }
+            DomainError::QtyMustBePositive => (
+                StatusCode::BAD_REQUEST,
+                "quantity must be a positive integer".into(),
+            ),
+            DomainError::InvalidSku(s) => (StatusCode::BAD_REQUEST, format!("invalid sku: {s}")),
+            DomainError::SameLocation => (
+                StatusCode::BAD_REQUEST,
+                "source and destination location are the same".into(),
+            ),
+            // Jangan bocorkan detail DB ke klien; biarkan tracing yang bicara.
+            DomainError::Database(e) => {
+                tracing::error!(error = %e, "db error pada route stok");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal server error".into(),
+                )
+            }
+        };
+        Self(status, detail)
+    }
+}
+
+/// Referensi lokasi dari klien. Duwet mengirim `warehouse_id` angka; api
+/// salak menerima `location` teks sebagai jalur native (#2: lokasi salak
+/// adalah teks, bukan tabel warehouses dengan id).
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum WarehouseRef {
+    Id(serde_json::Number),
+    Name(String),
+}
+
+/// Request `POST /stock-in` / `POST /stock-out` — field persis duwet
+/// (`sku`, `quantity`, `warehouse_id`, `reference_id`) + `notes` warisan
+/// totem + `location` teks (ekstensi salak, menang bila diisi).
+#[derive(Debug, Deserialize)]
+struct StockMove {
+    sku: String,
+    quantity: i64,
+    #[serde(default)]
+    warehouse_id: Option<WarehouseRef>,
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
+    reference_id: Option<String>,
+    #[serde(default)]
+    notes: Option<String>,
+}
+
+impl StockMove {
+    /// Resolusi lokasi tunggal: `location` teks menang, lalu `warehouse_id`
+    /// dipetakan 1:1 ke string lokasi (`1` → lokasi `"1"`).
+    fn location(&self) -> Result<String, ApiError> {
+        if let Some(loc) = self.location.as_deref().map(str::trim)
+            && !loc.is_empty()
+        {
+            return Ok(loc.to_string());
+        }
+        match &self.warehouse_id {
+            Some(WarehouseRef::Id(n)) => n.as_i64().map(|i| i.to_string()).ok_or_else(|| {
+                ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "warehouse_id must be an integer".into(),
+                )
+            }),
+            Some(WarehouseRef::Name(s)) => {
+                let s = s.trim();
+                if s.is_empty() {
+                    Err(ApiError(
+                        StatusCode::BAD_REQUEST,
+                        "warehouse_id must not be empty".into(),
+                    ))
+                } else {
+                    Ok(s.to_string())
+                }
+            }
+            None => Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "warehouse_id is required".into(),
+            )),
+        }
+    }
+}
+
+/// Respons route mutasi: baris movement langsung (totem mengembalikan
+/// baris transaksi; duwet tidak membaca isinya, konsumen lain yang akan).
+async fn read_back(
+    State(state): State<AppState>,
+    id: Uuid,
+) -> Result<Json<stock::Movement>, ApiError> {
+    let m = stock::movement_by_id(&state.pool, id)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "movement hilang".into()))?;
+    Ok(Json(m))
+}
+
+/// `POST /stock-in` — terima barang ke satu lokasi.
+async fn stock_in(
+    state: State<AppState>,
+    Json(body): Json<StockMove>,
+) -> Result<Json<stock::Movement>, ApiError> {
+    let location = body.location()?;
+    let id = stock::stock_in(
+        &state.pool,
+        &body.sku,
+        &location,
+        body.quantity,
+        WHO,
+        body.reference_id.as_deref(),
+        body.notes.as_deref(),
+    )
+    .await?;
+    read_back(state, id).await
+}
+
+/// `POST /stock-out` — keluar barang dari satu lokasi; stok kurang ditolak
+/// trigger DB (SL001) dan diterjemahkan domain jadi `Insufficient stock`.
+async fn stock_out(
+    state: State<AppState>,
+    Json(body): Json<StockMove>,
+) -> Result<Json<stock::Movement>, ApiError> {
+    let location = body.location()?;
+    let id = stock::stock_out(
+        &state.pool,
+        &body.sku,
+        &location,
+        body.quantity,
+        WHO,
+        body.reference_id.as_deref(),
+        body.notes.as_deref(),
+    )
+    .await?;
+    read_back(state, id).await
+}
+
+/// Query `GET /inventory` — duwet selalu kirim `sku`; `location` ekstensi
+/// salak. sku kosong (mis. `?sku=`) berarti semua, perilaku Python totem.
+#[derive(Debug, Deserialize)]
+struct InventoryQuery {
+    #[serde(default)]
+    sku: Option<String>,
+    #[serde(default)]
+    location: Option<String>,
+}
+
+/// `GET /inventory` — sisa stok per (sku, lokasi). Array baris
+/// `{sku, location, qty, real_qty}`; `real_qty` adalah nama field duwet.
+/// sku tercantum tapi tak pernah punya movement → 404 `SKU not found`
+/// (perilaku totem).
+async fn inventory(
+    State(state): State<AppState>,
+    Query(q): Query<InventoryQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let location = q
+        .location
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string);
+
+    let sku = match q.sku.as_deref().map(str::trim) {
+        Some("") | None => None,
+        Some(s) => Some(stock::normalize_sku(s)?),
+    };
+
+    let rows = match &sku {
+        Some(sku) => stock::stock_read(&state.pool, sku, location.as_deref()).await?,
+        None => stock::stock_list(&state.pool, location.as_deref()).await?,
+    };
+
+    if sku.is_some() && rows.is_empty() {
+        return Err(ApiError(StatusCode::NOT_FOUND, "SKU not found".into()));
+    }
+
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|s| {
+            json!({
+                "sku": s.sku,
+                "location": s.location,
+                "qty": s.qty,
+                "real_qty": s.qty,
+            })
+        })
+        .collect();
+    Ok(Json(Value::Array(items)))
+}
+
+/// Query `GET /inventory/transactions` — duwet kirim `limit=50`; `sku`
+/// ekstensi salak.
+#[derive(Debug, Deserialize)]
+struct TxnQuery {
+    #[serde(default)]
+    sku: Option<String>,
+    limit: Option<i64>,
+}
+
+/// Timestamp RFC3339 untuk baris compat duwet (`created_at[..19]`).
+fn iso(dt: &time::OffsetDateTime) -> String {
+    use time::format_description::well_known::Rfc3339;
+    dt.format(&Rfc3339).unwrap_or_default()
+}
+
+/// `GET /inventory/transactions` — feed riwayat. Baris kompat ketat duwet
+/// (`TransactionRow`: `id`/`product_id`/`warehouse_id` wajib angka):
+/// * `id` = nomor urut baris respons (duwet tidak memakai nilainya);
+///   identitas movement = `movement_id` (uuid).
+/// * `delta_qty` bertanda: `out` negatif, lainnya positif, `transfer` 0
+///   (net dua kaki; kaki asli di `location_from`/`location_to`).
+/// * `product_name` null — milik katalog (tiket #2).
+async fn transactions(
+    State(state): State<AppState>,
+    Query(q): Query<TxnQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let sku = match q.sku.as_deref().map(str::trim) {
+        Some("") | None => None,
+        Some(s) => Some(stock::normalize_sku(s)?),
+    };
+
+    let rows = stock::history(&state.pool, sku.as_deref(), limit).await?;
+    let items: Vec<Value> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let delta = match m.direction {
+                stock::Direction::Out => -m.qty,
+                stock::Direction::Transfer => 0,
+                _ => m.qty,
+            };
+            // compat: field wajib parser duwet + identitas/kaki salak.
+            json!({
+                "id": i as i64 + 1,
+                "movement_id": m.id,
+                "product_id": 0,
+                "warehouse_id": 0,
+                "delta_qty": delta,
+                "reference_id": m.reference,
+                "notes": m.reason,
+                "created_at": iso(&m.occurred_at),
+                "product_name": Value::Null,
+                "sku": m.sku,
+                "direction": m.direction.as_str(),
+                "location_from": m.location_from,
+                "location_to": m.location_to,
+                "qty": m.qty,
+                "who": m.who,
+            })
+        })
+        .collect();
+    Ok(Json(Value::Array(items)))
+}
