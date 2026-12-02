@@ -1,10 +1,12 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
+# Rust
+/target
 
-# Virtual environments
-.venv
+# Env — jangan pernah di-commit (DATABASE_URL, IAM_*, dst)
+.env
+
+# Kunci signing (*.pem) — auth #7 nanti
+*.pem
+
+# Editor/OS
+*.swp
+.DS_Store
