@@ -9,7 +9,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::db::movement::{self, Direction, NewMovement};
+use crate::db::movement::{self, NewMovement};
 
 /// Error domain stok. kode SQLSTATE `SL00x` berasal dari trigger DB
 /// (migrations/0002) — domain menerjemahkannya jadi kasus bisnis.
@@ -59,8 +59,9 @@ impl From<sqlx::Error> for DomainError {
 
 /// Normalisasi + validasi sku: trim, lowercase, slug `[a-z0-9]` dengan
 /// pemisah `-` tunggal. CHECK tabel DB menegakkan yang sama — domain
-/// hanya menolak lebih dulu supaya errornya enak dibaca.
-fn normalize_sku(sku: &str) -> Result<String, DomainError> {
+/// hanya menolak lebih dulu supaya errornya enak dibaca. `pub` juga untuk
+/// api/ (#6): route baca `/inventory` menormalkan query sku yang sama.
+pub fn normalize_sku(sku: &str) -> Result<String, DomainError> {
     let sku = sku.trim().to_lowercase();
     let sah = !sku.is_empty()
         && !sku.starts_with('-')
@@ -278,6 +279,52 @@ pub async fn transfer(
         },
     )
     .await
+}
+
+/// Tipe baca dari db — dipakai api/ lewat re-export ini (api → domain,
+/// bukan api → db, lihat AGENTS.md §3).
+pub use crate::db::movement::{Direction, Movement};
+pub use crate::db::stock::Stock;
+
+/// Baca sisa stok satu sku, filter lokasi opsional — use-case baca
+/// `/inventory` (tiket #6). Tidak ada baris = sku belum pernah bergerak.
+pub async fn stock_read(
+    pool: &PgPool,
+    sku: &str,
+    location: Option<&str>,
+) -> Result<Vec<Stock>, DomainError> {
+    let rows = match location {
+        Some(loc) => crate::db::stock::get(pool, sku, loc)
+            .await?
+            .into_iter()
+            .collect(),
+        None => crate::db::stock::list_by_sku(pool, sku).await?,
+    };
+    Ok(rows)
+}
+
+/// Baca semua baris stock, filter lokasi opsional — `/inventory` tanpa sku.
+pub async fn stock_list(pool: &PgPool, location: Option<&str>) -> Result<Vec<Stock>, DomainError> {
+    let rows = match location {
+        Some(loc) => crate::db::stock::list_by_location(pool, loc).await?,
+        None => crate::db::stock::list_all(pool).await?,
+    };
+    Ok(rows)
+}
+
+/// Riwayat movement, terbaru dulu — `/inventory/transactions` (tiket #6).
+/// `sku` opsional untuk filter satu sku; `limit` dibatasi pemanggil.
+pub async fn history(
+    pool: &PgPool,
+    sku: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Movement>, DomainError> {
+    Ok(movement::list(pool, sku, limit).await?)
+}
+
+/// Satu movement berdasar id — respons route mutasi (tiket #6).
+pub async fn movement_by_id(pool: &PgPool, id: Uuid) -> Result<Option<Movement>, DomainError> {
+    Ok(movement::by_id(pool, id).await?)
 }
 
 #[cfg(test)]

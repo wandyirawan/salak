@@ -52,6 +52,20 @@ pub async fn list_by_location(
     .await
 }
 
+/// Semua baris stock, urut sku, lokasi. Untuk `/inventory` tanpa filter.
+pub async fn list_all(exec: impl PgExecutor<'_>) -> Result<Vec<Stock>, sqlx::Error> {
+    sqlx::query_as!(
+        Stock,
+        r#"
+        SELECT sku, location, qty
+        FROM stock
+        ORDER BY sku, location
+        "#,
+    )
+    .fetch_all(exec)
+    .await
+}
+
 /// Semua lokasi tempat satu sku berada, urut lokasi.
 pub async fn list_by_sku(exec: impl PgExecutor<'_>, sku: &str) -> Result<Vec<Stock>, sqlx::Error> {
     sqlx::query_as!(

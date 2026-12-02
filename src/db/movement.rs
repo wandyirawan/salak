@@ -7,14 +7,28 @@ use uuid::Uuid;
 
 /// Arah mutasi. Dipetakan ke enum Postgres `movement_direction`
 /// (migrations/0001) lewat `sqlx::Type`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, serde::Serialize)]
 #[sqlx(type_name = "movement_direction", rename_all = "lowercase")]
+#[serde(rename_all = "lowercase")]
 pub enum Direction {
     In,
     Out,
     Transfer,
     Adjust,
     Return,
+}
+
+impl Direction {
+    /// Nama enum persis seperti di Postgres — dipakai api/ untuk JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::In => "in",
+            Self::Out => "out",
+            Self::Transfer => "transfer",
+            Self::Adjust => "adjust",
+            Self::Return => "return",
+        }
+    }
 }
 
 /// Satu baris movement siap disisipkan.
@@ -34,8 +48,9 @@ pub struct NewMovement {
     pub who: String,
 }
 
-/// Satu baris riwayat movement.
-#[derive(Debug, Clone)]
+/// Satu baris riwayat movement. Serialize dipakai api (#6) untuk respons
+/// JSON — direction lowercase, `occurred_at` RFC3339 string.
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Movement {
     pub id: Uuid,
     pub direction: Direction,
@@ -46,6 +61,8 @@ pub struct Movement {
     pub reference: Option<String>,
     pub reason: Option<String>,
     pub who: String,
+    /// RFC3339 saat diserialisasi (api #6) — bukan tuple time default.
+    #[serde(with = "time::serde::rfc3339")]
     pub occurred_at: time::OffsetDateTime,
 }
 
@@ -94,6 +111,46 @@ pub async fn history(
         limit,
     )
     .fetch_all(exec)
+    .await
+}
+
+/// Riwayat movement semua sku — feed `/inventory/transactions` di api/ (#6).
+/// Terbaru dulu; `sku` opsional untuk filter satu sku.
+pub async fn list(
+    exec: impl PgExecutor<'_>,
+    sku: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Movement>, sqlx::Error> {
+    sqlx::query_as!(
+        Movement,
+        r#"
+        SELECT id, direction AS "direction: Direction", sku, location_from, location_to,
+               qty, reference, reason, who, occurred_at
+        FROM movement
+        WHERE ($1::text IS NULL OR sku = $1)
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT $2
+        "#,
+        sku,
+        limit,
+    )
+    .fetch_all(exec)
+    .await
+}
+
+/// Satu movement berdasar id — untuk respons route mutasi (tiket #6).
+pub async fn by_id(exec: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Movement>, sqlx::Error> {
+    sqlx::query_as!(
+        Movement,
+        r#"
+        SELECT id, direction AS "direction: Direction", sku, location_from, location_to,
+               qty, reference, reason, who, occurred_at
+        FROM movement
+        WHERE id = $1
+        "#,
+        id,
+    )
+    .fetch_optional(exec)
     .await
 }
 

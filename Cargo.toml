@@ -18,7 +18,7 @@ tower-http = { version = "0.7.1", features = ["trace", "request-id"] }
 clap = { version = "4.6.7", features = ["derive"] }
 anyhow = "1"
 uuid = { version = "1.29.0", features = ["v7", "serde"] }
-time = { version = "0.3", features = ["serde", "macros"] }
+time = { version = "0.3", features = ["serde", "serde-well-known", "macros"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
