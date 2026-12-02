@@ -134,9 +134,19 @@ async fn authed_state(pool: sqlx::PgPool, iam_url: &str) -> AppState {
     }
 }
 
-/// State tanpa IAM — jalur dev terbuka (auth: None).
-fn open_state(_pool: sqlx::PgPool) -> AppState {
-    AppState::for_test("postgres://salak:salak@localhost:5435/salak_dev").unwrap()
+/// State tanpa IAM — jalur dev terbuka (auth: None). Pool dari
+/// `#[sqlx::test]` dipakai langsung (database per-test) — jangan
+/// hardcode URL database: di CI database dev tidak ada.
+fn open_state(pool: sqlx::PgPool) -> AppState {
+    AppState {
+        cfg: Config::from_reader(|key| {
+            (key == "DATABASE_URL")
+                .then(|| "postgres://salak:salak@localhost:5435/salak_dev".to_string())
+        })
+        .expect("config test"),
+        pool,
+        auth: None,
+    }
 }
 
 async fn send_with_header(
