@@ -10,15 +10,15 @@ struktur, dan status: lihat [AGENTS.md](AGENTS.md) (sumber kebenaran).
 
 ## Status
 
-**Auth sanca (tiket #7) ✅** — scaffold (tiket #4), skema stock + movement +
-trigger (tiket #5), domain stok (tiket #5), route API (tiket #6), dan auth:
-JWT RS256 via JWKS IAM sanca (`pomace::auth`), `POST /stock-in` +
-`POST /stock-out` dijaga token + role `MUTATING_ROLES`, proxy `/auth/login`
-untuk duwet (app_slug `salak`), `who` = klaim `sub`, redaksi log strict
-default pomace. Route baca (`GET /inventory*`) masih terbuka — duwet TUI
-baru siap mengirim token setelah TODO tokennya di-wire. Belum: registry
-pomace (enforcement scope) dan event emission (#8). Kontrak lengkap:
-[AGENTS.md §3.1](AGENTS.md).
+**Event emission (tiket #8) ✅** — scaffold (tiket #4), skema stock +
+movement + trigger (tiket #5), domain stok (tiket #5), route API (tiket
+#6), auth sanca (tiket #7), dan **event emission**: transaksi movement
+sekarang juga menulis baris `event_outbox` (transactional outbox — commit
+movement = event dijamin terbit), worker tokio menerbitkan
+`rumman.inventory.stock.changed` ke NATS dengan envelope v0 pomace + header
+`Nats-Msg-Id` (dedupe JetStream jambu). `NATS_URL` tidak diset = worker
+mati + warning, event tertahan di outbox sampai NATS hidup. Belum: registry
+pomace (enforcement scope). Kontrak lengkap: [AGENTS.md §3.1 + §7](AGENTS.md).
 
 ## Cara jalanin
 
@@ -32,6 +32,9 @@ Butuh env `DATABASE_URL` (wajib, fail-fast) — salin `.env.example` ke `.env`
 atau biarkan Makefile yang mengeksportnya. Tanpa `IAM_URL`/`IAM_JWKS_URL`,
 middleware auth tidak terpasang dan route mutasi terbuka (dev only; di prod
 wajib diset). Registrasi app slug `salak` di sanca = langkah deployment.
+Event: tanpa `NATS_URL`, outbox worker tidak menyala (warning di boot) dan
+event menumpuk di tabel `event_outbox`; `NATS_URL=nats://localhost:4225`
+setelah `make nats` = event terbit ke NATS.
 
 Cek kesehatan:
 
@@ -43,19 +46,27 @@ curl localhost:4002/readyz    # 503 sampai set_ready dipanggil
 ## Test
 
 ```bash
-make test       # cargo test — config + smoke boot + skema/trigger + route API + auth
+make test       # cargo test — config + smoke boot + skema/trigger + route API + auth + outbox
 make clippy     # cargo clippy --all-targets -- -D warnings
 make fmt        # cargo fmt --all
 ```
 
 Test integrasi (`#[sqlx::test]`, butuh `make db`): `tests/db_stock.rs`
-(skema + trigger + domain stok), `tests/api_stock.rs` (route parity duwet,
-termasuk replika parser ketat `TransactionRow` duwet), dan
-`tests/api_auth.rs` (auth: kunci RSA digenerate di test, JWKS di-stub,
+(skema + trigger + domain stok), `tests/db_outbox.rs` (outbox di tx yang
+sama dengan movement + rollback saat movement gagal), `tests/api_stock.rs`
+(route parity duwet, termasuk replika parser ketat `TransactionRow` duwet),
+dan `tests/api_auth.rs` (auth: kunci RSA digenerate di test, JWKS di-stub,
 token ditandatangani sendiri — 401 tanpa token, 403 role salah, 200 token
 valid dengan `who` = `sub`, proxy `/auth/login`). Smoke test
 (`tests/boot_smoke.rs`) menyusun router via `build_app` — router
 yang di-test sama persis dengan yang diserve, tanpa perlu DB nyata (pool lazy).
+
+Test worker event (`tests/events_nats.rs`) memakai nats server nyata:
+
+```bash
+make nats                                              # nats dev di 4225
+NATS_TEST_URL=nats://localhost:4225 cargo test         # tanpa ini = skip
+```
 
 Contoh hit API:
 
@@ -75,7 +86,7 @@ curl 'localhost:4002/inventory/transactions?limit=50'
   - [#5](../../issues/5) — 3c skema stock per (sku, lokasi) + movement + trigger ✅
   - [#6](../../issues/6) — 3d API parity duwet TUI ✅ (auth menyusul di #7)
   - [#7](../../issues/7) — 3e auth sanca (aud `salak`) + redaction pomace ✅
-  - [#8](../../issues/8) — 3f emit `rumman.inventory.stock.changed`
+  - [#8](../../issues/8) — 3f emit `rumman.inventory.stock.changed` ✅
   - [#9](../../issues/9) — 3g parity test vs totem (oracle)
 
 ## Lisensi

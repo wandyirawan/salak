@@ -22,20 +22,24 @@ ditulis ulang di sini.
 - API parity duwet TUI masuk tiket #6 — salak awalnya dibaca/mutasi dari TUI
   duwet, jadi bentuk respons mengikuti kebutuhan itu.
 
-### Status saat ini (tiket #7)
+### Status saat ini (tiket #8)
 
-**Auth sanca + redaksi pomace.** Yang sudah ada: crate Rust (edition 2024),
-wiring pomace `boot()`, config fail-fast, pool sqlx, CLI `serve`/`migrate`,
-compose dev DB, skema stock + movement + trigger (tiket #5), domain stok
-(tiket #5), route API parity duwet (tiket #6): `POST /stock-in`,
-`POST /stock-out`, `GET /inventory`, `GET /inventory/transactions` (lihat
-§3.1 API), dan **auth sanca (tiket #7)**: JWT RS256 via JWKS IAM
-(`pomace::auth`), gate role pada route mutasi, proxy `/auth/login` untuk
-duwet, `who` = klaim `sub`. Redaksi log menyala default `strict` lewat
-pomace `boot()` (rev pin dinaikkan ke `1515934` secara sadar — lihat §4).
+**Event emission: transactional outbox + worker NATS.** Yang sudah ada:
+crate Rust (edition 2024), wiring pomace `boot()`, config fail-fast, pool
+sqlx, CLI `serve`/`migrate`, compose dev DB, skema stock + movement +
+trigger (tiket #5), domain stok (tiket #5), route API parity duwet (tiket
+#6): `POST /stock-in`, `POST /stock-out`, `GET /inventory`,
+`GET /inventory/transactions` (lihat §3.1 API), **auth sanca (tiket #7)**:
+JWT RS256 via JWKS IAM (`pomace::auth`), gate role pada route mutasi, proxy
+`/auth/login` untuk duwet, `who` = klaim `sub` — dan **event emission
+(tiket #8)**: setiap movement menulis baris `event_outbox` DI TRANSAKSI
+YANG SAMA (§7), worker tokio mem-poll dan menerbitkan
+`rumman.inventory.stock.changed` ke NATS dengan envelope v0 pomace §3 +
+header `Nats-Msg-Id` (dedupe). `NATS_URL` tidak diset = worker mati dengan
+warning boot (pola "auth warn" #7), event tertahan di outbox. Redaksi log
+menyala default `strict` lewat pomace `boot()` (rev pin `1515934`).
 **Belum ada: registry pomace (skeleton di pomace; enforcement scope-based,
-salak memakai gate role `MUTATING_ROLES` dulu — tiket menyusul), event
-emission (tiket #8).**
+salak memakai gate role `MUTATING_ROLES` dulu — tiket menyusul).**
 
 ## 3.1 API (parity duwet, tiket #6)
 
@@ -140,35 +144,46 @@ config.rs  state.rs  startup.rs  infrastruktur
 - `db/` tidak boleh `use crate::api` atau `crate::domain`. Hanya SQL + tipe.
 - `domain/` (tiket #5) boleh memanggil `db/`, tidak merender HTML.
 - `api/` hanya memanggil `domain/`.
+- `events.rs` (tiket #8) = infrastruktur: tipe envelope + worker NATS.
+  `domain/` memanggil `events::enqueue_stock_changed` (satu tx dengan
+  movement); `events` memanggil `db/outbox` — tidak ada arah balik.
 - Tanpa `mod.rs` — gaya Rust 2018+: `api.rs` + `api/`, `db.rs` + `db/`.
 
 ```
 ~/Sandbox/salak/
 ├── AGENTS.md                  # dokumen ini
-├── Cargo.toml                 # pomace (git, rev pin) + axum 0.8 + sqlx 0.9
+├── Cargo.toml                 # pomace (git, rev pin) + axum 0.8 + sqlx 0.9 + async-nats
 ├── Cargo.lock                 # di-commit (ini aplikasi, bukan library)
 ├── rust-toolchain.toml        # pin 1.99.1 + clippy + rustfmt
 ├── .env.example               # nama variabel, tanpa nilai
-├── compose.yaml               # postgres 18 dev, port 5435 (beda dari sanca 5433)
-├── Makefile                   # db, dev, migrate, prepare, test, clippy
-├── migrations/                # 0001 stock+movement, 0002 trigger (tiket #5)
+├── compose.yaml               # postgres 18 dev (5435) + nats dev (4225, tiket #8)
+├── Makefile                   # db, nats, dev, migrate, prepare, test, clippy
+├── migrations/                # 0001 stock+movement, 0002 trigger (#5), 0003 outbox (#8)
 ├── src/
 │   ├── main.rs                # parse CLI → serve | migrate
 │   ├── lib.rs                 # deklarasi modul (crate lib, untuk tests/)
 │   ├── cli.rs                 # clap derive: serve | migrate (pola sanca)
 │   ├── config.rs              # env → Config, fail-fast, lewat pomace::config
 │   ├── state.rs               # AppState { cfg, pool, auth? }
-│   ├── startup.rs             # build_app() → Router; run() → serve
+│   ├── startup.rs             # build_app() → Router; run() → serve + spawn worker
 │   ├── api.rs                 # router: gate auth mutasi + route parity duwet
 │   ├── api/auth.rs            # proxy /auth/login → IAM (app_slug salak)
 │   ├── api/stock.rs           # handler /stock-in|out, /inventory*, error `{"detail"}`
-│   └── db.rs                  # pool init (eager + lazy); query di tiket #5
+│   ├── db.rs                  # pool init (eager + lazy)
+│   ├── db/movement.rs         # insert + riwayat movement (tiket #5/#6)
+│   ├── db/stock.rs            # baca stock (tiket #5)
+│   ├── db/outbox.rs           # event_outbox: enqueue/poll/mark (tiket #8)
+│   ├── domain/stock.rs        # use-case stok; record() = movement + outbox SATU tx
+│   └── events.rs              # envelope v0 + worker outbox → NATS (tiket #8)
 ├── tests/
 │   ├── config.rs              # fail-fast config (reader tiruan, no env race)
 │   ├── boot_smoke.rs          # build_app: healthz 200, readyz 503 sebelum ready
 │   ├── db_stock.rs            # skema + trigger + domain stok (sqlx::test)
-│   └── api_stock.rs           # route parity duwet + parser ketat duwet (sqlx::test)
-└── .github/workflows/ci.yml   # fmt + clippy -D warnings + test
+│   ├── db_outbox.rs           # outbox di tx yang sama + rollback (sqlx::test)
+│   ├── api_stock.rs           # route parity duwet + parser ketat duwet (sqlx::test)
+│   ├── api_auth.rs            # auth: 401/403/200 + proxy login
+│   └── events_nats.rs         # worker → nats nyata (gate NATS_TEST_URL, skip tanpa)
+└── .github/workflows/ci.yml   # fmt + clippy -D warnings + test (postgres + nats)
 ```
 
 ### Resep menambah satu fitur (tiket #5/#6 ke depan)
@@ -191,6 +206,7 @@ config.rs  state.rs  startup.rs  infrastruktur
 | DB | sqlx (postgres, macros, migrate, uuid, time, tls-rustls) | 0.9.0 |
 | Migrasi | sqlx-cli | 0.9.x |
 | Serialisasi | serde + serde_json | 1.0.229 |
+| Event | async-nats | 0.53.0 |
 | Log | tracing + tracing-subscriber | 0.1.44 / 0.3.23 (via pomace) |
 | CLI | clap (derive) | 4.6.7 |
 | Error di lapisan bootstrap | anyhow | 1 |
@@ -226,6 +242,7 @@ pertama. Semua bacaan lewat helper `pomace::config` (`required_env` /
 | `IAM_JWT_AUDIENCE` | — | — | app slug `salak`; aud tetap wajib ada di token walau tidak diset |
 | `IAM_APP_SLUG` | — | `salak` | slug app yang disuntikkan body `/auth/login` |
 | `MUTATING_ROLES` | — | `admin,superadmin` | role yang boleh mutasi; `["*"]` = semua role |
+| `NATS_URL` | — | — | server NATS (`nats://localhost:4225` dev compose); diset = outbox worker menyala, tidak diset = worker mati + warning (event menunggu di tabel `event_outbox`) |
 
 Aturan IAM_*: **keduanya kosong atau keduanya terisi** — setengah config
 lebih berbahaya daripada tidak ada. `IAM_*` tidak diset = middleware auth
@@ -243,7 +260,8 @@ tidak terpasang dan route mutasi terbuka (dev only; di prod wajib diset).
 
 ```bash
 make db        # postgres 18 di 5435 (compose.yaml)
-make migrate   # sqlx migrate run (kosong untuk sekarang)
+make nats      # nats dev di 4225 (untuk test event, tiket #8)
+make migrate   # sqlx migrate run
 make dev       # cargo watch, restart saat src/ atau migrations/ berubah
 make test      # cargo test
 make clippy    # cargo clippy --all-targets -- -D warnings
@@ -256,20 +274,61 @@ make clippy    # cargo clippy --all-targets -- -D warnings
   sama persis dengan yang diserve (pola `startup.rs` sanca).
 - `connect_lazy` untuk test wiring: pool tidak membuka koneksi sampai query
   pertama, jadi smoke test hijau tanpa DB nyata.
-- Setelah migrasi pertama ada: `make prepare` → commit `.sqlx/`.
+- Test event (`tests/events_nats.rs`) memakai **nats server nyata**, bukan
+  mock: gate `NATS_TEST_URL` — tidak diset = test skip (dev tanpa NATS
+  tetap hijau), diset (mis. `NATS_TEST_URL=nats://localhost:4225 make test`
+  setelah `make nats`) = worker diuji end-to-end. CI memasang service nats
+  dan selalu set `NATS_TEST_URL`.
+- Test berjalan paralel di satu server NATS; subscriber wildcard menerima
+  pesan test lain — test menyaring berdasarkan `event_id` sendiri
+  (`tunggu_event`).
+- Setelah migrasi/query baru: `make prepare` → commit `.sqlx/`.
 
-## 7. Kontrak event (nanti, tiket #8)
+## 7. Kontrak event (tiket #8 ✅)
 
-Mengikuti kontrak pomace AGENTS.md §3 — topik `rumman.<domain>.<event>`,
-envelope `{event_id, occurred_at, producer, data}`, SKU immutable sebagai
-join key. Salak adalah **producer** untuk domain `inventory`:
+Kontrak v0 `pomace/AGENTS.md §3` — topik `rumman.<domain>.<event>`,
+envelope `{event_id, occurred_at, producer, data}` (bentuk TIDAK pernah
+berubah), SKU immutable sebagai join key. Salak producer untuk domain
+`inventory`:
 
-- `rumman.inventory.stock.changed` — stock per `(sku, lokasi)` berubah.
-- `rumman.inventory.stock.low` — opsional, kalau threshold dipakai.
+- `rumman.inventory.stock.changed` — stock per `(sku, lokasi)` berubah
+  (implemented; `data` = `{sku, location_from, location_to, direction,
+  qty, reason, reference, who}`).
+- `rumman.inventory.stock.low` — opsional, kalau threshold dipakai
+  (belum).
 
-Belum ada transport resmi (v0). Jangan menulis producer sebelum tiket #8;
-nama topik di atas dikunci sekarang supaya konsumen (orange, duku) tahu apa
-yang boleh didengarkan.
+### Mekanisme: transactional outbox
+
+**Keputusan** (tiket #8): baris `event_outbox` ditulis **di transaksi yang
+sama** dengan insert movement (`domain/stock.rs::record`), worker tokio
+(`src/events.rs`) mem-poll baris `published_at IS NULL`, publish ke NATS
+(`async-nats`, env `NATS_URL`), lalu menandai `published_at`.
+
+Kenapa bukan publish setelah commit: itu bisa **kehilangan event** — proses
+mati di antara commit dan publish, event hilang selamanya. Outbox menjamin
+"commit movement = event dijamin akan terbit": NATS mati berapa lama pun,
+event tertahan di tabel dan terbit begitu NATS pulih. Harga: satu tabel +
+partial index + worker 1 detik. Tradeoff pengiriman jadi **at-least-once**
+(publish sukses lalu crash sebelum `mark_published` = event terbit ulang)
+— ditangani server: producer wajib set header `Nats-Msg-Id: <event_id>`
+(`event_id` = uuid movement), JetStream jambu mendedupe 2 menit. Konsumen
+harus tetap idempotent (lapisan ini saja tidak kasih exactly-once).
+
+Detail:
+
+- Envelope diserialisasi serde; `occurred_at` diambil dari
+  `movement.occurred_at` (baris nyata dibaca balik dalam tx), bukan now().
+- Worker: konek gagal = warn + retry tiap 2s (tidak fatal, event aman);
+  publish gagal = warn + event tetap di outbox. Poll batch 100, interval
+  1 detik. Shutdown rapi: server turun dulu, lalu `stop()` + `join()`.
+- `NATS_URL` tidak diset = worker tidak di-spawn + warning boot (pola
+  "auth warn" #7) — dev tanpa NATS tetap hijau, event menumpuk di outbox.
+- Envelope helper versi generik akan naik ke kit pomace nanti (tiket
+  terpisah) — untuk sekarang tipe envelope hidup di `src/events.rs`.
+- Migrasi `event_outbox` (0003): `id` uuid v7, `event_id` (uuid movement),
+  `topic` (CHECK `rumman.inventory.*`), `payload` jsonb, `created_at`,
+  `published_at` NULLable; partial index `(created_at, id) WHERE
+  published_at IS NULL` untuk poll worker.
 
 ## 8. Keputusan terbuka
 
@@ -279,8 +338,12 @@ yang boleh didengarkan.
 3. **Auth sanca + redaction pomace** — tiket #7 ✅: mutasi dijaga JWT
    (role `MUTATING_ROLES`), baca tetap terbuka sampai duwet mengirim token
    sungguhan; `who` = `sub`; redaksi strict default pomace.
-4. **Registry pomace** — masih skeleton (enforcement berbasis `scope`);
+4. **Event transport** — tiket #8 ✅: transactional outbox (`event_outbox`
+   di tx yang sama dengan movement) + worker poll → NATS async-nats,
+   at-least-once dengan dedupe `Nats-Msg-Id` (alasan di §7). Env
+   `NATS_URL` opsional (unset = worker mati + warning, pola #7).
+5. **Registry pomace** — masih skeleton (enforcement berbasis `scope`);
    salak memakai gate role `MUTATING_ROLES` dari `jwt_middleware`. Sinkron
    permission katalog → sanca menyusul tiket sendiri.
 
-Diperiksa: 2026-12-02 — auth sanca + redaksi (tiket #7).
+Diperiksa: 2026-12-02 — event emission outbox + NATS (tiket #8).

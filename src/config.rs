@@ -41,6 +41,10 @@ pub struct Config {
     pub bind: String,
     /// IAM opsional; `None` = middleware auth belum terpasang (tiket #7).
     pub iam: Option<IamConfig>,
+    /// `NATS_URL` opsional (tiket #8). Diset = outbox worker di-spawn di
+    /// startup; tidak diset = worker mati + warning di boot, event tetap
+    /// aman tertahan di tabel `event_outbox` (pola "auth warn" tiket #7).
+    pub nats_url: Option<String>,
 }
 
 impl Config {
@@ -96,10 +100,16 @@ impl Config {
             (None, None) => None,
         };
 
+        // NATS_URL opsional (tiket #8): diset = worker event di-spawn,
+        // tidak diset = worker mati dengan warning di startup (dev tanpa
+        // NATS tetap hijau, event menunggu di tabel outbox).
+        let nats_url = reader("NATS_URL");
+
         Ok(Self {
             database_url,
             bind,
             iam,
+            nats_url,
         })
     }
 }

@@ -102,11 +102,22 @@ fn classify(err: sqlx::Error, sku: &str, location_from: &str, qty: i64) -> Domai
 
 /// Sisipkan satu movement di transaksinya sendiri (pola "movement insert
 /// (transactional)"). Gagal = tx rollback, stock tak tersentuh.
+///
+/// Event emission (tiket #8): baris outbox ditulis DI TRANSAKSI YANG SAMA
+/// dengan movement — commit berarti event dijamin ada di outbox; rollback
+/// berarti tidak ada movement dan tidak ada event. Worker
+/// (src/events.rs) yang menerbitkannya ke NATS belakangan.
 async fn record(pool: &PgPool, m: &NewMovement) -> Result<Uuid, DomainError> {
     let mut tx = pool.begin().await?;
     let id = movement::insert(&mut *tx, m)
         .await
         .map_err(|e| classify(e, &m.sku, m.location_from.as_deref().unwrap_or(""), m.qty))?;
+    // Baca balik dalam tx yang sama supaya envelope memakai baris nyata
+    // (occurred_at default DB, bukan tebakan aplikasi).
+    let mv = movement::by_id(&mut *tx, id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    crate::events::enqueue_stock_changed(&mut *tx, &mv).await?;
     tx.commit().await?;
     Ok(id)
 }

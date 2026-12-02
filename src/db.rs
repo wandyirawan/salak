@@ -3,6 +3,7 @@
 //! SQL lewat macro `query!`/`query_as!`, cache `.sqlx/` di-commit.
 
 pub mod movement;
+pub mod outbox;
 pub mod stock;
 
 use sqlx::PgPool;

@@ -28,6 +28,18 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      # Test event outbox → NATS (tiket #8): server nyata, bukan mock.
+      # Service GitHub Actions tidak punya `command`, jadi monitor port
+      # tidak menyala — health pakai probe TCP busybox `nc`.
+      nats:
+        image: nats:2.10-alpine
+        ports:
+          - 4225:4222
+        options: >-
+          --health-cmd "nc -z localhost 4222"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -42,4 +54,6 @@ jobs:
       - name: test
         env:
           DATABASE_URL: postgres://salak:salak@localhost:5435/salak_ci
+          # Test event outbox → NATS (tiket #8) terhadap service nats di atas.
+          NATS_TEST_URL: nats://localhost:4225
         run: cargo test

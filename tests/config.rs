@@ -59,6 +59,38 @@ fn salak_bind_override() {
     assert_eq!(cfg.bind, "0.0.0.0:4002");
 }
 
+// NATS_URL (tiket #8) — opsional: tidak diset = outbox worker mati dengan
+// warning di boot (pola "auth warn" IAM), event menunggu di tabel outbox.
+#[test]
+fn nats_url_default_none() {
+    let cfg = Config::from_reader(env_of(&[("DATABASE_URL", "postgres://x/y")]))
+        .expect("config minimal harus sah");
+    assert!(
+        cfg.nats_url.is_none(),
+        "NATS_URL tidak diset = worker tidak menyala"
+    );
+}
+
+#[test]
+fn nats_url_kosong_dianggap_tidak_diset() {
+    let cfg = Config::from_reader(env_of(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("NATS_URL", ""),
+    ]))
+    .expect("config harus sah");
+    assert!(cfg.nats_url.is_none(), "NATS_URL= kosong = tidak diset");
+}
+
+#[test]
+fn nats_url_dibaca_dari_env() {
+    let cfg = Config::from_reader(env_of(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("NATS_URL", "nats://localhost:4225"),
+    ]))
+    .expect("config harus sah");
+    assert_eq!(cfg.nats_url.as_deref(), Some("nats://localhost:4225"));
+}
+
 #[test]
 fn iam_lengkap_dibaca() {
     let cfg = Config::from_reader(env_of(&[

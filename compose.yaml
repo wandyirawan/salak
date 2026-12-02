@@ -22,5 +22,23 @@ services:
       timeout: 3s
       retries: 30
 
+  # ---------------------------------------------------------------------------
+  # NATS dev untuk test event (tiket #8). Port 4225 sengaja beda dari jambu
+  # (4222) supaya dua stack dev tidak saling tabrak. -js = JetStream nyala
+  # (mirror prod jambu yang punya stream RUMMAN_INVENTORY), -m = monitor
+  # untuk healthcheck. Ephemeral — tidak ada volume, data test tidak perlu
+  # tahan restart.
+  # ---------------------------------------------------------------------------
+  nats:
+    image: docker.io/library/nats:2.10-alpine
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "4225:4222"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8222/healthz || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
 volumes:
   salak_pgdata:

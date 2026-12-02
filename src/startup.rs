@@ -17,7 +17,9 @@ pub fn build_app(state: AppState) -> Router {
     pomace::boot(pomace::Boot::new("salak")).merge(api::routes(auth).with_state(state))
 }
 
-/// Jalankan server: config fail-fast, pool, IAM opsional, ready, serve.
+/// Jalankan server: config fail-fast, pool, IAM opsional, worker event
+/// opsional, ready, serve. Shutdown: server turun dulu (pomace `serve`
+/// menangani sinyal), lalu worker outbox dihentikan dan di-join.
 pub async fn run() -> anyhow::Result<()> {
     let cfg = Config::from_env()?;
     let iam_missing = cfg.iam.is_none();
@@ -25,6 +27,24 @@ pub async fn run() -> anyhow::Result<()> {
     let state = AppState::from_config(&cfg).await?;
     tracing::info!(bind = %cfg.bind, "pool siap, menandai ready");
     pomace::health::set_ready();
+
+    // Worker outbox → NATS (tiket #8): NATS_URL diset = spawn setelah pool
+    // siap; tidak diset = worker mati + warning, event menunggu di tabel
+    // event_outbox (pola "auth warn" tiket #7 — dev tanpa NATS tetap jalan).
+    let worker = match &cfg.nats_url {
+        Some(url) => {
+            let handle = crate::events::spawn(state.pool.clone(), url.clone());
+            tracing::info!(nats_url = %url, "outbox worker menyala");
+            Some(handle)
+        }
+        None => {
+            tracing::warn!(
+                "NATS_URL tidak diset — outbox worker tidak dijalankan; \
+                 event menumpuk di tabel event_outbox (dev only)"
+            );
+            None
+        }
+    };
 
     let app = build_app(state);
 
@@ -37,5 +57,13 @@ pub async fn run() -> anyhow::Result<()> {
         );
     }
 
-    pomace::serve(&cfg.bind, app).await
+    let result = pomace::serve(&cfg.bind, app).await;
+
+    // Graceful shutdown: server sudah turun (atau gagal) — hentikan worker
+    // dengan rapi sebelum proses keluar.
+    if let Some(worker) = worker {
+        worker.stop();
+        worker.join().await;
+    }
+    result
 }

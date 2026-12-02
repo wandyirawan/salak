@@ -2,7 +2,7 @@ SHELL := /bin/bash
 DB_URL ?= postgres://salak:salak@localhost:5435/salak_dev
 export DATABASE_URL := $(DB_URL)
 
-.PHONY: help db db-down dev run build test fmt clippy migrate clean
+.PHONY: help db nats db-down dev run build test fmt clippy migrate clean
 
 help:            ## daftar target
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -10,6 +10,11 @@ help:            ## daftar target
 db:              ## postgres 18 saja (dev)
 	docker compose up -d db
 	@until docker compose exec -T db pg_isready -U salak -d salak_dev >/dev/null 2>&1; do sleep 0.5; done
+
+nats:            ## nats dev untuk test event #8 (port 4225)
+	docker compose up -d nats
+	@until docker compose exec -T nats wget -q --spider http://localhost:8222/healthz >/dev/null 2>&1; do sleep 0.5; done
+	@echo "nats siap di nats://localhost:4225 — test: NATS_TEST_URL=nats://localhost:4225 cargo test"
 
 db-down:         ## hentikan database dev
 	docker compose down
@@ -23,7 +28,7 @@ run:             ## jalankan server
 build:           ## build release
 	cargo build --release
 
-test:            ## jalankan test (butuh db: make db dulu)
+test:            ## jalankan test (butuh db: make db dulu; test NATS butuh make nats + NATS_TEST_URL)
 	cargo test
 
 fmt:             ## format kode

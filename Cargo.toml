@@ -9,9 +9,10 @@ license = "Apache-2.0"
 pomace = { git = "https://github.com/wandyirawan/pomace", rev = "1515934c97ef52a500ea7a25b59a8ca99e02349f" }
 axum = "0.8.9"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
-sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "macros", "migrate"] }
+sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "macros", "migrate", "json"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
+async-nats = "0.53.0"
 reqwest = { version = "0.12", features = ["json"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "fmt"] }
@@ -24,6 +25,9 @@ time = { version = "0.3", features = ["serde", "serde-well-known", "macros"] }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+# Test event: subscribe `rumman.inventory.>` terhadap nats server nyata
+# (CI service / compose `nats`). StreamExt untuk Subscriber async-nats.
+futures-util = "0.3"
 # Test auth: generate RSA key in-test, sign token, stub JWKS endpoint
 # (mirror granate's auth test technique). Same version as the one used by pomace.
 jsonwebtoken = "9.3.1"
