@@ -1,0 +1,118 @@
+//! Query tabel `movement` — satu-satunya pintu masuk perubahan stock.
+//! Trigger Postgres (migrations/0002) yang menerapkan kaki in/out/transfer
+//! ke tabel `stock`; modul ini hanya menyisipkan baris dan membaca log.
+
+use sqlx::PgExecutor;
+use uuid::Uuid;
+
+/// Arah mutasi. Dipetakan ke enum Postgres `movement_direction`
+/// (migrations/0001) lewat `sqlx::Type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "movement_direction", rename_all = "lowercase")]
+pub enum Direction {
+    In,
+    Out,
+    Transfer,
+    Adjust,
+    Return,
+}
+
+/// Satu baris movement siap disisipkan.
+#[derive(Debug, Clone)]
+pub struct NewMovement {
+    pub direction: Direction,
+    pub sku: String,
+    /// Sisi asal (out/transfer); NULL untuk in/adjust/return.
+    pub location_from: Option<String>,
+    /// Sisi tujuan (in/adjust/return/transfer); NULL untuk out.
+    pub location_to: Option<String>,
+    pub qty: i64,
+    /// PO/SO id, nomor dokumen, dsb — boleh kosong.
+    pub reference: Option<String>,
+    pub reason: Option<String>,
+    /// User sub IAM atau aktor sistem; wajib.
+    pub who: String,
+}
+
+/// Satu baris riwayat movement.
+#[derive(Debug, Clone)]
+pub struct Movement {
+    pub id: Uuid,
+    pub direction: Direction,
+    pub sku: String,
+    pub location_from: Option<String>,
+    pub location_to: Option<String>,
+    pub qty: i64,
+    pub reference: Option<String>,
+    pub reason: Option<String>,
+    pub who: String,
+    pub occurred_at: time::OffsetDateTime,
+}
+
+/// Sisipkan satu movement. Trigger DB langsung menerapkannya ke stock di
+/// statement yang sama — kalau kaki ditolak (stok kurang, dll.) insert ini
+/// ikut gagal dan tidak ada kenaikan parsial.
+pub async fn insert(exec: impl PgExecutor<'_>, m: &NewMovement) -> Result<Uuid, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"
+        INSERT INTO movement (direction, sku, location_from, location_to, qty, reference, reason, who)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING id
+        "#,
+        m.direction as Direction,
+        m.sku,
+        m.location_from,
+        m.location_to,
+        m.qty,
+        m.reference,
+        m.reason,
+        m.who,
+    )
+    .fetch_one(exec)
+    .await?;
+    Ok(row.id)
+}
+
+/// Riwayat movement satu sku, terbaru dulu. `limit` membantu api/ (#6)
+/// halaman; pakai angka wajar (mis. 50–200).
+pub async fn history(
+    exec: impl PgExecutor<'_>,
+    sku: &str,
+    limit: i64,
+) -> Result<Vec<Movement>, sqlx::Error> {
+    sqlx::query_as!(
+        Movement,
+        r#"
+        SELECT id, direction AS "direction: Direction", sku, location_from, location_to,
+               qty, reference, reason, who, occurred_at
+        FROM movement
+        WHERE sku = $1
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT $2
+        "#,
+        sku,
+        limit,
+    )
+    .fetch_all(exec)
+    .await
+}
+
+/// Semua movement untuk satu dokumen referensi (PO/SO), lama → baru.
+pub async fn by_reference(
+    exec: impl PgExecutor<'_>,
+    reference: &str,
+) -> Result<Vec<Movement>, sqlx::Error> {
+    sqlx::query_as!(
+        Movement,
+        r#"
+        SELECT id, direction AS "direction: Direction", sku, location_from, location_to,
+               qty, reference, reason, who, occurred_at
+        FROM movement
+        WHERE reference = $1
+        ORDER BY occurred_at ASC, id ASC
+        "#,
+        reference,
+    )
+    .fetch_all(exec)
+    .await
+}

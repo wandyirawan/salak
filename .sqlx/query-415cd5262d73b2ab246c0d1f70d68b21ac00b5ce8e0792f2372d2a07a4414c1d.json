@@ -1,0 +1,150 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, direction AS \"direction: Direction\", sku, location_from, location_to,\n               qty, reference, reason, who, occurred_at\n        FROM movement\n        WHERE sku = $1\n        ORDER BY occurred_at DESC, id DESC\n        LIMIT $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "direction: Direction",
+        "type_info": {
+          "Custom": {
+            "name": "movement_direction",
+            "kind": {
+              "Enum": [
+                "in",
+                "out",
+                "transfer",
+                "adjust",
+                "return"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "direction"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sku",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "sku"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "location_from",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "location_from"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "location_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "location_to"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "qty",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "qty"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reference"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "who",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "who"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "occurred_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "415cd5262d73b2ab246c0d1f70d68b21ac00b5ce8e0792f2372d2a07a4414c1d"
+}
