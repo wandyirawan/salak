@@ -7,13 +7,27 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Belum ada query macro — build/test tetap hijau tanpa DB. Cache .sqlx/
-  # masuk tiket #5; setelah itu CI cukup SQLX_OFFLINE=true.
+  # Macro sqlx dibaca dari cache .sqlx/ (di-commit) — build tetap hijau
+  # tanpa DB. Test runtime butuh DATABASE_URL dari service di bawah.
   SQLX_OFFLINE: "true"
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: salak
+          POSTGRES_PASSWORD: salak
+          POSTGRES_DB: salak_ci
+        ports:
+          - 5435:5432
+        options: >-
+          --health-cmd "pg_isready -U salak -d salak_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,4 +40,6 @@ jobs:
       - name: clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: test
+        env:
+          DATABASE_URL: postgres://salak:salak@localhost:5435/salak_ci
         run: cargo test

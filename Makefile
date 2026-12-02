@@ -23,7 +23,7 @@ run:             ## jalankan server
 build:           ## build release
 	cargo build --release
 
-test:            ## jalankan test
+test:            ## jalankan test (butuh db: make db dulu)
 	cargo test
 
 fmt:             ## format kode
