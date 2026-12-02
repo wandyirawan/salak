@@ -1,1 +1,0 @@
-# Salak Inventory App

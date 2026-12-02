@@ -1,2 +1,0 @@
-# Database: uses shared central Postgres (see ../infra/docker-compose.yml)
-# Connection: postgresql://salak:salaksecret@localhost:5433/salak
