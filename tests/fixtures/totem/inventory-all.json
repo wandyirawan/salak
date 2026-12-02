@@ -1,0 +1,12 @@
+{
+  "endpoint": "GET /inventory (all)",
+  "request": null,
+  "status": 200,
+  "response": [
+    {
+      "product_id": 1,
+      "warehouse_id": 1,
+      "real_qty": 5.0
+    }
+  ]
+}

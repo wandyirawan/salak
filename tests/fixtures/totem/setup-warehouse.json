@@ -1,0 +1,13 @@
+{
+  "endpoint": "POST /warehouses",
+  "request": {
+    "name": "Gudang Parity",
+    "location": "1"
+  },
+  "status": 200,
+  "response": {
+    "id": 1,
+    "name": "Gudang Parity",
+    "location": "1"
+  }
+}

@@ -22,7 +22,20 @@ ditulis ulang di sini.
 - API parity duwet TUI masuk tiket #6 — salak awalnya dibaca/mutasi dari TUI
   duwet, jadi bentuk respons mengikuti kebutuhan itu.
 
-### Status saat ini (tiket #8)
+### Status saat ini (tiket #9)
+
+**Parity vs totem terverifikasi live.** Stack lama (branch `totem`,
+Python/FastAPI/Granian) dijalankan lokal dari worktree sementara — granian
+:8100, postgres sendiri :5434, JWKS tiruan (mangosteen tidak dijalankan) —
+dan urutan movement yang SAMA (in 10 → out 3 → out 2) dijalani kedua stack:
+stok akhir identik (5 == 5), error shape byte-for-byte sama
+(`{"detail":"Insufficient stock"}` 400, `{"detail":"SKU not found"}` 404).
+Sampel respons asli totem di-commit sebagai fixture
+(`tests/fixtures/totem/`) dan dipatok test `tests/parity.rs` — CI tetap
+hijau tanpa totem (totem hanya referensi manual). Checklist lengkap +
+tabel parity + divergensi disengaja: `tests/parity.md`.
+
+Sebelumnya (tiket #8):
 
 **Event emission: transactional outbox + worker NATS.** Yang sudah ada:
 crate Rust (edition 2024), wiring pomace `boot()`, config fail-fast, pool
@@ -182,7 +195,9 @@ config.rs  state.rs  startup.rs  infrastruktur
 │   ├── db_outbox.rs           # outbox di tx yang sama + rollback (sqlx::test)
 │   ├── api_stock.rs           # route parity duwet + parser ketat duwet (sqlx::test)
 │   ├── api_auth.rs            # auth: 401/403/200 + proxy login
-│   └── events_nats.rs         # worker → nats nyata (gate NATS_TEST_URL, skip tanpa)
+│   ├── events_nats.rs         # worker → nats nyata (gate NATS_TEST_URL, skip tanpa)
+│   ├── parity.rs              # parity vs totem (tiket #9): rekon + error shape vs fixture
+│   └── fixtures/totem/        # capture respons asli totem 2026-12-02 (tiket #9)
 └── .github/workflows/ci.yml   # fmt + clippy -D warnings + test (postgres + nats)
 ```
 
@@ -345,5 +360,11 @@ Detail:
 5. **Registry pomace** — masih skeleton (enforcement berbasis `scope`);
    salak memakai gate role `MUTATING_ROLES` dari `jwt_middleware`. Sinkron
    permission katalog → sanca menyusul tiket sendiri.
+6. **Parity oracle totem (tiket #9 ✅)** — stack lama dijalankan LIVE
+   (worktree + postgres :5434 + JWKS tiruan), sampel respons asli
+   di-commit sebagai fixture `tests/fixtures/totem/`, dipatok
+   `tests/parity.rs`; rekon stok identik (5==5). Divergensi disengaja
+   (shim #6, error 500 tidak bocor, route baca terbuka) didokumen
+   `tests/parity.md`. totem tidak pernah jalan di CI.
 
-Diperiksa: 2026-12-02 — event emission outbox + NATS (tiket #8).
+Diperiksa: 2026-12-02 — parity vs totem live capture + fixture pinned (tiket #9).

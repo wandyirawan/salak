@@ -1,0 +1,58 @@
+{
+  "endpoint": "GET /inventory/transactions?limit=50",
+  "request": null,
+  "status": 200,
+  "response": [
+    {
+      "created_at": "2026-12-02T07:17:46.211906Z",
+      "delta_qty": -2,
+      "direction": "out",
+      "id": 1,
+      "location_from": "1",
+      "location_to": null,
+      "movement_id": "01a2359d-d664-725c-aa9a-2c4fd57048e2",
+      "notes": "out 2",
+      "product_id": 0,
+      "product_name": null,
+      "qty": 2,
+      "reference_id": "SO-PARITY-2",
+      "sku": "parity-parity-w1",
+      "warehouse_id": 0,
+      "who": "system:duwet"
+    },
+    {
+      "created_at": "2026-12-02T07:17:46.207117Z",
+      "delta_qty": -3,
+      "direction": "out",
+      "id": 2,
+      "location_from": "1",
+      "location_to": null,
+      "movement_id": "01a2359d-d65f-7664-878d-f1ffb6085455",
+      "notes": "out 3",
+      "product_id": 0,
+      "product_name": null,
+      "qty": 3,
+      "reference_id": "SO-PARITY-1",
+      "sku": "parity-parity-w1",
+      "warehouse_id": 0,
+      "who": "system:duwet"
+    },
+    {
+      "created_at": "2026-12-02T07:17:46.135013Z",
+      "delta_qty": 10,
+      "direction": "in",
+      "id": 3,
+      "location_from": null,
+      "location_to": "1",
+      "movement_id": "01a2359d-d619-7898-a55e-12a329a34095",
+      "notes": "in 10",
+      "product_id": 0,
+      "product_name": null,
+      "qty": 10,
+      "reference_id": "PO-PARITY-1",
+      "sku": "parity-parity-w1",
+      "warehouse_id": 0,
+      "who": "system:duwet"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "endpoint": "GET /inventory/transactions?limit=50",
+  "request": null,
+  "status": 200,
+  "response": [
+    {
+      "id": 3,
+      "product_id": 1,
+      "warehouse_id": 1,
+      "delta_qty": -2.0,
+      "reference_id": "SO-PARITY-2",
+      "notes": "out 2",
+      "created_at": "2026-12-02T07:17:46.067611",
+      "product_name": "Parity Widget",
+      "sku": "parity-parity-w1"
+    },
+    {
+      "id": 2,
+      "product_id": 1,
+      "warehouse_id": 1,
+      "delta_qty": -3.0,
+      "reference_id": "SO-PARITY-1",
+      "notes": "out 3",
+      "created_at": "2026-12-02T07:17:46.052177",
+      "product_name": "Parity Widget",
+      "sku": "parity-parity-w1"
+    },
+    {
+      "id": 1,
+      "product_id": 1,
+      "warehouse_id": 1,
+      "delta_qty": 10.0,
+      "reference_id": "PO-PARITY-1",
+      "notes": "in 10",
+      "created_at": "2026-12-02T07:17:46.037073",
+      "product_name": "Parity Widget",
+      "sku": "parity-parity-w1"
+    }
+  ]
+}

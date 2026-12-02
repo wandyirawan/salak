@@ -1,0 +1,12 @@
+{
+  "endpoint": "POST /stock-out (qty 99, overdraw)",
+  "request": {
+    "sku": "parity-parity-w1",
+    "quantity": 99,
+    "warehouse_id": 1
+  },
+  "status": 400,
+  "response": {
+    "detail": "Insufficient stock"
+  }
+}

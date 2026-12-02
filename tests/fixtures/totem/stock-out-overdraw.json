@@ -1,0 +1,12 @@
+{
+  "endpoint": "POST /stock-out (qty 99, overdraw)",
+  "request": {
+    "product_id": 1,
+    "warehouse_id": 1,
+    "quantity": 99
+  },
+  "status": 400,
+  "response": {
+    "detail": "Insufficient stock"
+  }
+}

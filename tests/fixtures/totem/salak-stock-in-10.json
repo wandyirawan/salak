@@ -1,0 +1,23 @@
+{
+  "endpoint": "POST /stock-in (qty 10)",
+  "request": {
+    "sku": "parity-parity-w1",
+    "quantity": 10,
+    "warehouse_id": 1,
+    "reference_id": "PO-PARITY-1",
+    "notes": "in 10"
+  },
+  "status": 200,
+  "response": {
+    "id": "01a2359d-d619-7898-a55e-12a329a34095",
+    "direction": "in",
+    "sku": "parity-parity-w1",
+    "location_from": null,
+    "location_to": "1",
+    "qty": 10,
+    "reference": "PO-PARITY-1",
+    "reason": "in 10",
+    "who": "system:duwet",
+    "occurred_at": "2026-12-02T07:17:46.135013Z"
+  }
+}

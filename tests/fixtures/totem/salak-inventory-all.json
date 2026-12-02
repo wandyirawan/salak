@@ -1,0 +1,13 @@
+{
+  "endpoint": "GET /inventory (all)",
+  "request": null,
+  "status": 200,
+  "response": [
+    {
+      "location": "1",
+      "qty": 5,
+      "real_qty": 5,
+      "sku": "parity-parity-w1"
+    }
+  ]
+}

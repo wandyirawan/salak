@@ -1,0 +1,23 @@
+{
+  "endpoint": "POST /stock-out (qty 3)",
+  "request": {
+    "sku": "parity-parity-w1",
+    "quantity": 3,
+    "warehouse_id": 1,
+    "reference_id": "SO-PARITY-1",
+    "notes": "out 3"
+  },
+  "status": 200,
+  "response": {
+    "id": "01a2359d-d65f-7664-878d-f1ffb6085455",
+    "direction": "out",
+    "sku": "parity-parity-w1",
+    "location_from": "1",
+    "location_to": null,
+    "qty": 3,
+    "reference": "SO-PARITY-1",
+    "reason": "out 3",
+    "who": "system:duwet",
+    "occurred_at": "2026-12-02T07:17:46.207117Z"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "endpoint": "POST /stock-in (qty 10)",
+  "request": {
+    "product_id": 1,
+    "warehouse_id": 1,
+    "quantity": 10,
+    "reference_id": "PO-PARITY-1",
+    "notes": "in 10"
+  },
+  "status": 200,
+  "response": {
+    "id": 1,
+    "product_id": 1,
+    "warehouse_id": 1,
+    "delta_qty": 10.0,
+    "reference_id": "PO-PARITY-1",
+    "notes": "in 10",
+    "created_at": "2026-12-02T07:17:46.037073"
+  }
+}
