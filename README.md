@@ -1,3 +1,5 @@
+# ⚠️ Arsip — stack lama sebelum rewrite Rust. Aktif: main.
+
 # Salak — Product & Inventory Service
 
 Snake fruit product & inventory microservice (Python/FastAPI + Granian) for Pomegranate ecosystem.
