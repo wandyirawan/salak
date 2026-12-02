@@ -6,12 +6,13 @@ description = "Rumman inventory core — buku kas sku → stock per lokasi"
 license = "Apache-2.0"
 
 [dependencies]
-pomace = { git = "https://github.com/wandyirawan/pomace", rev = "0ed7b6b1e5f7e03dac9cd94014b0c27a43233545" }
+pomace = { git = "https://github.com/wandyirawan/pomace", rev = "1515934c97ef52a500ea7a25b59a8ca99e02349f" }
 axum = "0.8.9"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "macros", "migrate"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.12", features = ["json"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "fmt"] }
 tower-http = { version = "0.7.1", features = ["trace", "request-id"] }
@@ -23,6 +24,11 @@ time = { version = "0.3", features = ["serde", "serde-well-known", "macros"] }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+# Test auth: generate RSA key in-test, sign token, stub JWKS endpoint
+# (mirror granate's auth test technique). Same version as the one used by pomace.
+jsonwebtoken = "9.3.1"
+rsa = { version = "0.9.10", features = ["getrandom"] }
+base64 = "0.22"
 
 # Debug dev: debuginfo seminimal mungkin — backtrace tetap punya nomor baris,
 # tapi variabel lokal tidak disimpan. Memotong ukuran target/ karena semua

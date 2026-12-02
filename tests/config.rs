@@ -86,3 +86,64 @@ fn iam_setengah_terisi_itu_error() {
     .expect_err("harus gagal");
     assert_eq!(err.key, "IAM_URL/IAM_JWKS_URL");
 }
+
+#[test]
+fn iam_app_slug_default_salak_dan_bisa_ditimpa() {
+    let minimal = Config::from_reader(env_of(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("IAM_URL", "http://iam:8080"),
+        ("IAM_JWKS_URL", "http://iam:8080/.well-known/jwks.json"),
+    ]))
+    .expect("config harus sah");
+    let iam = minimal.iam.expect("Some");
+    assert_eq!(iam.app_slug, "salak", "default = slug app salak");
+
+    let override_ = Config::from_reader(env_of(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("IAM_URL", "http://iam:8080"),
+        ("IAM_JWKS_URL", "http://iam:8080/.well-known/jwks.json"),
+        ("IAM_APP_SLUG", "salak-staging"),
+    ]))
+    .expect("config harus sah");
+    assert_eq!(override_.iam.unwrap().app_slug, "salak-staging");
+}
+
+#[test]
+fn mutating_roles_default_dan_override() {
+    let minimal = Config::from_reader(env_of(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("IAM_URL", "http://iam:8080"),
+        ("IAM_JWKS_URL", "http://iam:8080/.well-known/jwks.json"),
+    ]))
+    .expect("config harus sah");
+    let iam = minimal.iam.expect("Some");
+    assert_eq!(iam.mutating_roles, vec!["admin", "superadmin"]);
+
+    let wildcard = Config::from_reader(env_of(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("IAM_URL", "http://iam:8080"),
+        ("IAM_JWKS_URL", "http://iam:8080/.well-known/jwks.json"),
+        ("MUTATING_ROLES", "gudang,kepala-gudang"),
+    ]))
+    .expect("config harus sah");
+    assert_eq!(
+        wildcard.iam.unwrap().mutating_roles,
+        vec!["gudang", "kepala-gudang"]
+    );
+}
+
+#[test]
+fn auth_config_murni_dari_reader() {
+    let cfg = Config::from_reader(env_of(&[
+        ("DATABASE_URL", "postgres://x/y"),
+        ("IAM_URL", "http://iam:8080"),
+        ("IAM_JWKS_URL", "http://iam:8080/.well-known/jwks.json"),
+        ("IAM_JWT_AUDIENCE", "salak"),
+        ("MUTATING_ROLES", "gudang"),
+    ]))
+    .expect("config harus sah");
+    let auth = salak::config::auth_config(cfg.iam.as_ref().unwrap());
+    assert_eq!(auth.iam_url, "http://iam:8080");
+    assert_eq!(auth.mutating_roles, vec!["gudang"]);
+    assert_eq!(auth.jwt_audience.as_deref(), Some("salak"));
+}

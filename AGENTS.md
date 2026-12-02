@@ -22,15 +22,20 @@ ditulis ulang di sini.
 - API parity duwet TUI masuk tiket #6 — salak awalnya dibaca/mutasi dari TUI
   duwet, jadi bentuk respons mengikuti kebutuhan itu.
 
-### Status saat ini (tiket #6)
+### Status saat ini (tiket #7)
 
-**API parity duwet.** Yang sudah ada: crate Rust (edition 2024), wiring
-pomace `boot()`, config fail-fast, pool sqlx, CLI `serve`/`migrate`, compose
-dev DB, skema stock + movement + trigger (tiket #5), domain stok (tiket #5),
-dan route API parity duwet (tiket #6): `POST /stock-in`, `POST /stock-out`,
-`GET /inventory`, `GET /inventory/transactions` — lihat §3.1 API. **Belum
-ada: auth sanca (tiket #7 — route BERTULIS unauthenticated sampai #7),
-registry pomace (ikuti #7), event emission (tiket #8).**
+**Auth sanca + redaksi pomace.** Yang sudah ada: crate Rust (edition 2024),
+wiring pomace `boot()`, config fail-fast, pool sqlx, CLI `serve`/`migrate`,
+compose dev DB, skema stock + movement + trigger (tiket #5), domain stok
+(tiket #5), route API parity duwet (tiket #6): `POST /stock-in`,
+`POST /stock-out`, `GET /inventory`, `GET /inventory/transactions` (lihat
+§3.1 API), dan **auth sanca (tiket #7)**: JWT RS256 via JWKS IAM
+(`pomace::auth`), gate role pada route mutasi, proxy `/auth/login` untuk
+duwet, `who` = klaim `sub`. Redaksi log menyala default `strict` lewat
+pomace `boot()` (rev pin dinaikkan ke `1515934` secara sadar — lihat §4).
+**Belum ada: registry pomace (skeleton di pomace; enforcement scope-based,
+salak memakai gate role `MUTATING_ROLES` dulu — tiket menyusul), event
+emission (tiket #8).**
 
 ## 3.1 API (parity duwet, tiket #6)
 
@@ -57,10 +62,45 @@ Shim compat yang disengaja (jangan dihapus sampai duwet dimigrasi):
   Identitas nyata: `movement_id` (uuid v7); kaki lokasi: `location_from`/
   `location_to`; `delta_qty` bertanda (`out` negatif, `transfer` 0 karena
   dua kaki, lainnya positif); `product_name` = null (milik katalog).
-- **`who` = `system:duwet`** placeholder — #7 mengganti dengan sub JWT.
+- **`who` = klaim `sub` token** (tiket #7). Fallback `system:duwet` hanya
+  menyala saat middleware auth tidak terpasang (dev tanpa env `IAM_*`);
+  `sub` wajib di validasi pomace, jadi dengan token valid `who` selalu sub.
 
-Auth: belum dipasang (tiket #7). Route di atas saat ini bisa di-hit tanpa
-token — dev only, jangan expose ke publik sebelum #7.
+### Auth (tiket #7)
+
+Dikonfirmasi dari duwet-ref (`duwet/src/main.rs`): duwet `POST /auth/login`
+dengan `{email, password}` (tanpa app_slug), membaca `access_token`, lalu
+semua request berikutnya membawa header `Authorization: Bearer <token>`
+(16 call-site). Tidak ada pemanggilan endpoint profil.
+
+- **Verifikasi**: `pomace::auth::jwt_middleware` (RS256, JWKS IAM, `kid`
+  wajib, refresh sekali saat `kid` tak dikenal). `AuthState::from_config`
+  fetch JWKS sekali di boot — gagal = mati di boot (fail-closed).
+- **Gate mutasi**: middleware hanya dipasang pada `POST /stock-in` +
+  `POST /stock-out`; role token dicek terhadap `MUTATING_ROLES` (default
+  `admin,superadmin`). Route baca (`GET /inventory*`) tetap terbuka —
+  disengaja, karena duwet masih kirim token kosong (`app.token` belum
+  di-wire lewat channel di TUI-nya); kalau semua route dijaga sekarang,
+  TUI mati sebelum TODO itu beres. Teks persis totem di route mutasi
+  tidak berubah; 401/403 dari middleware berbadan kosong, duwet
+  menampilkannya apa adanya di status bar.
+- **`/auth/login`** (`src/api/auth.rs`): proxy ke `{IAM_URL}/api/auth/login`,
+  menambahkan `app_slug` salak (`IAM_APP_SLUG`, default `salak`) — duwet
+  mengirim login tanpa slug, sanca menuntut slug. Respons token IAM
+  diteruskan (`access_token`/`refresh_token`/`expires_in`). Error tetap
+  bentuk `{"detail": ...}`: IAM tidak dikonfigurasi → 503, IAM tidak
+  bisa dihubungi → 502, IAM menolak → status diteruskan. Publik karena
+  dipakai sebelum pegang token. Register/profil tidak diproksi (duwet
+  tidak memakai; registrasi user/app = urusan operator, lihat bawah).
+- **Audience**: `IAM_JWT_AUDIENCE=salak` (slug app di sanca). Token dari
+  app lain ditolak.
+- **Redaksi log**: pomace `boot()` menyalakan `RedactionLevel::Strict`
+  secara default (field `password`/`token`/`secret` → `***REDACTED***`,
+  rule regex bawaan). Tidak ada wiring tambahan di salak — jangan set
+  `REDACTION_LEVEL=none` di prod.
+- **Registrasi app di sanca**: langkah deployment, bukan kode — daftarkan
+  app slug `salak` di DB sanca (via console/CLI sanca) supaya aud `salak`
+  dan `app_slug=salak` diterima IAM.
 
 ## 2. Invariant yang tidak boleh dilanggar
 
@@ -119,7 +159,8 @@ config.rs  state.rs  startup.rs  infrastruktur
 │   ├── config.rs              # env → Config, fail-fast, lewat pomace::config
 │   ├── state.rs               # AppState { cfg, pool, auth? }
 │   ├── startup.rs             # build_app() → Router; run() → serve
-│   ├── api.rs                 # router: route stok parity duwet (tiket #6)
+│   ├── api.rs                 # router: gate auth mutasi + route parity duwet
+│   ├── api/auth.rs            # proxy /auth/login → IAM (app_slug salak)
 │   ├── api/stock.rs           # handler /stock-in|out, /inventory*, error `{"detail"}`
 │   └── db.rs                  # pool init (eager + lazy); query di tiket #5
 ├── tests/
@@ -144,7 +185,7 @@ config.rs  state.rs  startup.rs  infrastruktur
 | Layer | Pilihan | Versi |
 |---|---|---|
 | Rust | edition 2024, rustc | 1.99.1 (pinned di rust-toolchain.toml) |
-| Kit | pomace (git, rev pin) | `0ed7b6b1e5f7e03dac9cd94014b0c27a43233545` |
+| Kit | pomace (git, rev pin) | `1515934c97ef52a500ea7a25b59a8ca99e02349f` |
 | HTTP | axum | 0.8.9 |
 | Async | tokio | 1.54.1 |
 | DB | sqlx (postgres, macros, migrate, uuid, time, tls-rustls) | 0.9.0 |
@@ -160,6 +201,12 @@ Versi mengikuti sanca/pomace — jangan menebak versi baru sebelum sanca
 bergeser. **Dependency pomace di-pin ke rev** (bukan `branch = "main"`)
 supaya build salak tidak ikut bergerak saat pomace masih pre-1.0; naikkan rev
 secara sadar per commit, bukan pasif. Saat pomace rilis tag, pindah ke tag.
+
+**Catatan naik pin (tiket #7):** rev dinaikkan `0ed7b6b` → `1515934`
+(satu commit: redaction engine + layer otomatis di `boot()`). Alasan:
+tiket #7 menuntut redaksi menyala default — dengan rev ini `Boot::redaction`
+bernilai `Strict` tanpa wiring di salak; pin lama tidak punya redaksi sama
+sekali. Satu-satunya commit, dipilih sadar, sesuai aturan di atas.
 
 ## 5. Konfigurasi env
 
@@ -177,11 +224,14 @@ pertama. Semua bacaan lewat helper `pomace::config` (`required_env` /
 | `IAM_JWKS_URL` | — | — | `IAM_URL + /.well-known/jwks.json`; fetch sekali di boot |
 | `IAM_JWT_ISSUER` | — | — | opsional, dicek hanya kalau diset |
 | `IAM_JWT_AUDIENCE` | — | — | app slug `salak`; aud tetap wajib ada di token walau tidak diset |
-| `MUTATING_ROLES` | — | `admin,superadmin` | dari pomace auth; `["*"]` = semua role |
+| `IAM_APP_SLUG` | — | `salak` | slug app yang disuntikkan body `/auth/login` |
+| `MUTATING_ROLES` | — | `admin,superadmin` | role yang boleh mutasi; `["*"]` = semua role |
 
 Aturan IAM_*: **keduanya kosong atau keduanya terisi** — setengah config
 lebih berbahaya daripada tidak ada. `IAM_*` tidak diset = middleware auth
-belum dipasang (boleh di dev sebelum tiket #7; di prod wajib diset).
+tidak terpasang dan route mutasi terbuka (dev only; di prod wajib diset).
+`REDACTION_LEVEL`/`REDACTION_CONFIG` dibaca pomace `boot()` — default
+`strict`, jangan diset `none` di prod.
 
 **Belum dibaca di config (dipasang saat tiket terkait):**
 
@@ -226,6 +276,11 @@ yang boleh didengarkan.
 1. **Skema stock per `(sku, lokasi)` + movement + trigger** — tiket #5.
    Invariant §2.2 di atas membatasi bentuknya.
 2. **Parity API duwet** — tiket #6; bentuk respons mengikuti TUI duwet.
-3. **Auth sanca + redaction pomace** — tiket #7; `aud` = `salak`.
+3. **Auth sanca + redaction pomace** — tiket #7 ✅: mutasi dijaga JWT
+   (role `MUTATING_ROLES`), baca tetap terbuka sampai duwet mengirim token
+   sungguhan; `who` = `sub`; redaksi strict default pomace.
+4. **Registry pomace** — masih skeleton (enforcement berbasis `scope`);
+   salak memakai gate role `MUTATING_ROLES` dari `jwt_middleware`. Sinkron
+   permission katalog → sanca menyusul tiket sendiri.
 
-Diperiksa: 2026-12-02 — scaffold (tiket #4).
+Diperiksa: 2026-12-02 — auth sanca + redaksi (tiket #7).

@@ -9,18 +9,28 @@
 //! `S3_*` belum dibaca di sini — inventory core tidak menyentuh object store;
 //! kontrak media ada di granate. Dicatat saja di AGENTS.md untuk nanti.
 
-use pomace::config::{ConfigError, optional_env};
+use pomace::config::{ConfigError, optional_env, split_list};
 
-/// Env IAM (`IAM_URL`, `IAM_JWKS_URL`, dst) — opsional pada scaffold ini
-/// karena auth sanca baru masuk tiket #7. Kalau ada, startup menyiapkan
-/// `pomace::auth::AuthState` (fetch JWKS sekali di boot) supaya wiring #7
-/// tinggal memasang middleware.
+/// Env IAM (`IAM_URL`, `IAM_JWKS_URL`, dst) — opsional. Kalau ada, startup
+/// menyiapkan `pomace::auth::AuthState` (fetch JWKS sekali di boot) dan
+/// memasang `jwt_middleware` pada route mutasi.
 #[derive(Debug, Clone)]
 pub struct IamConfig {
     pub iam_url: String,
     pub iam_jwks_url: String,
     pub jwt_issuer: Option<String>,
     pub jwt_audience: Option<String>,
+    /// Slug app di sanca — dikirim di body `/auth/login` (sanca menuntut
+    /// field ini). Default `salak`, bisa ditimpa lewat `IAM_APP_SLUG`.
+    pub app_slug: String,
+    /// Role yang boleh mutasi (gate `pomace::auth::jwt_middleware`).
+    /// Default `admin,superadmin`; `["*"]` = semua role.
+    pub mutating_roles: Vec<String>,
+}
+
+/// Default `MUTATING_ROLES` — semantik persis `pomace::auth::AuthConfig`.
+fn default_mutating_roles() -> Vec<String> {
+    vec!["admin".into(), "superadmin".into()]
 }
 
 #[derive(Debug, Clone)]
@@ -52,12 +62,29 @@ impl Config {
         // ada: satu dari pasangan wajib terisi dan pasangannya kosong =
         // gagal sekarang, bukan 500 di request pertama.
         let iam = match (reader("IAM_URL"), reader("IAM_JWKS_URL")) {
-            (Some(iam_url), Some(iam_jwks_url)) => Some(IamConfig {
-                iam_url,
-                iam_jwks_url,
-                jwt_issuer: reader("IAM_JWT_ISSUER"),
-                jwt_audience: reader("IAM_JWT_AUDIENCE"),
-            }),
+            (Some(iam_url), Some(iam_jwks_url)) => {
+                // MUTATING_ROLES: semantik persis pomace AuthConfig::from_env.
+                let mutating_roles = match reader("MUTATING_ROLES") {
+                    Some(raw) => {
+                        let roles = split_list(&raw);
+                        if roles.is_empty() {
+                            vec!["*".to_string()]
+                        } else {
+                            roles
+                        }
+                    }
+                    None => default_mutating_roles(),
+                };
+
+                Some(IamConfig {
+                    iam_url,
+                    iam_jwks_url,
+                    jwt_issuer: reader("IAM_JWT_ISSUER"),
+                    jwt_audience: reader("IAM_JWT_AUDIENCE"),
+                    app_slug: reader("IAM_APP_SLUG").unwrap_or_else(|| "salak".to_string()),
+                    mutating_roles,
+                })
+            }
             (Some(_), None) | (None, Some(_)) => {
                 return Err(ConfigError {
                     key: "IAM_URL/IAM_JWKS_URL".into(),
@@ -77,16 +104,14 @@ impl Config {
     }
 }
 
-/// Rakit `pomace::auth::AuthConfig` dari config salak. `mutating_roles`
-/// tetap baca env langsung (sumber kebenarannya env, default pomace).
+/// Rakit `pomace::auth::AuthConfig` dari config salak — murni, tidak membaca
+/// env lagi (semua env sudah dibaca di `from_reader`, jadi bisa di-test).
 pub fn auth_config(iam: &IamConfig) -> pomace::auth::AuthConfig {
     pomace::auth::AuthConfig {
         iam_url: iam.iam_url.clone(),
         iam_jwks_url: iam.iam_jwks_url.clone(),
         jwt_issuer: iam.jwt_issuer.clone(),
         jwt_audience: iam.jwt_audience.clone(),
-        mutating_roles: pomace::config::optional_env("MUTATING_ROLES")
-            .map(|raw| pomace::config::split_list(&raw))
-            .unwrap_or_else(|| vec!["admin".into(), "superadmin".into()]),
+        mutating_roles: iam.mutating_roles.clone(),
     }
 }

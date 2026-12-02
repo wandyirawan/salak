@@ -21,37 +21,46 @@
 //! Aturan dependency: handler hanya memanggil `domain/` — tidak ada SQL
 //! langsung dan tidak ada penulisan stock di luar movement.
 
-use axum::extract::{Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use pomace::auth::Claims;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::api::ApiError;
 use crate::domain::stock::{self, DomainError};
 use crate::state::AppState;
 
-/// Aktor sementara sebelum auth (#7). #7 menggantinya dengan sub JWT.
-const WHO: &str = "system:duwet";
+/// Aktor cadangan saat middleware auth tidak terpasang (dev tanpa env
+/// IAM_*). Saat token valid, `who` = klaim `sub` — `exp`/`sub` wajib di
+/// validasi pomace, jadi fallback ini hanya menyala di mode dev terbuka.
+const FALLBACK_WHO: &str = "system:duwet";
 
-pub fn routes() -> Router<AppState> {
+/// Route yang mengubah kas: butuh token (saat auth terpasang) + role di
+/// `MUTATING_ROLES`. Gate dipasang di `api::routes`.
+pub fn mutating_routes() -> Router<AppState> {
     Router::new()
         .route("/stock-in", post(stock_in))
         .route("/stock-out", post(stock_out))
+}
+
+/// Route baca: tetap terbuka (duwet TUI masih kirim token kosong sampai
+/// TODO tokennya di-wire; lihat AGENTS.md §3.1).
+pub fn read_routes() -> Router<AppState> {
+    Router::new()
         .route("/inventory", get(inventory))
         .route("/inventory/transactions", get(transactions))
 }
 
-/// Error api → JSON `{"detail": "..."}` — bentuk FastAPI totem yang duwet
-/// tampilkan apa adanya di status bar.
-struct ApiError(StatusCode, String);
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({ "detail": self.1 }))).into_response()
-    }
+/// `who` untuk baris movement: klaim `sub` dari token terverifikasi,
+/// fallback `system:duwet` hanya kalau middleware auth tidak terpasang.
+fn who(claims: Option<&Claims>) -> String {
+    claims
+        .and_then(|c| (!c.sub.is_empty()).then(|| c.sub.clone()))
+        .unwrap_or_else(|| FALLBACK_WHO.to_string())
 }
 
 impl From<DomainError> for ApiError {
@@ -157,9 +166,12 @@ async fn read_back(
     Ok(Json(m))
 }
 
-/// `POST /stock-in` — terima barang ke satu lokasi.
+/// `POST /stock-in` — terima barang ke satu lokasi. Kepala `who` datang
+/// dari klaim `sub` token (`Extension<Claims>` diisi `jwt_middleware`);
+/// tanpa auth (dev) jatuh ke `system:duwet`.
 async fn stock_in(
     state: State<AppState>,
+    claims: Option<Extension<Claims>>,
     Json(body): Json<StockMove>,
 ) -> Result<Json<stock::Movement>, ApiError> {
     let location = body.location()?;
@@ -168,7 +180,7 @@ async fn stock_in(
         &body.sku,
         &location,
         body.quantity,
-        WHO,
+        &who(claims.as_ref().map(|c| &c.0)),
         body.reference_id.as_deref(),
         body.notes.as_deref(),
     )
@@ -180,6 +192,7 @@ async fn stock_in(
 /// trigger DB (SL001) dan diterjemahkan domain jadi `Insufficient stock`.
 async fn stock_out(
     state: State<AppState>,
+    claims: Option<Extension<Claims>>,
     Json(body): Json<StockMove>,
 ) -> Result<Json<stock::Movement>, ApiError> {
     let location = body.location()?;
@@ -188,7 +201,7 @@ async fn stock_out(
         &body.sku,
         &location,
         body.quantity,
-        WHO,
+        &who(claims.as_ref().map(|c| &c.0)),
         body.reference_id.as_deref(),
         body.notes.as_deref(),
     )

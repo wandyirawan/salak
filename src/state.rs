@@ -1,8 +1,7 @@
 //! State aplikasi yang dibagi ke semua handler (`Router::with_state`).
-//!
-//! Sengaja pipih: config + pool. Auth (`Arc<pomace::auth::AuthState>`) ikut
-//! di sini kalau env IAM_* terisi — middleware JWT sendiri baru dipasang di
-//! tiket #7, jadi scaffold tidak menolak healthz.
+//! Sengaja pipih: config + pool + auth. `AuthState` terisi bila env
+//! IAM_* diset — `api::routes` memasang `jwt_middleware` pada route
+//! mutasi bila terisi, dan `cfg.iam` dipakai proxy `/auth/login`.
 
 use std::sync::Arc;
 

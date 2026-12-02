@@ -9,10 +9,12 @@ use axum::Router;
 use crate::config::Config;
 use crate::{api, state::AppState};
 
-/// Router utama salak: health pomace + route api. Test smoke memakai fungsi
-/// ini, jadi apa yang di-test = apa yang di-serve.
+/// Router utama salak: health pomace + route api. Auth gate mutasi ikut
+/// `state.auth` (None = env IAM_* tidak diset, dev terbuka). Test smoke
+/// memakai fungsi ini, jadi apa yang di-test = apa yang di-serve.
 pub fn build_app(state: AppState) -> Router {
-    pomace::boot(pomace::Boot::new("salak")).merge(api::routes().with_state(state))
+    let auth = state.auth.clone();
+    pomace::boot(pomace::Boot::new("salak")).merge(api::routes(auth).with_state(state))
 }
 
 /// Jalankan server: config fail-fast, pool, IAM opsional, ready, serve.
@@ -30,7 +32,8 @@ pub async fn run() -> anyhow::Result<()> {
     if iam_missing {
         tracing::warn!(
             "IAM_URL/IAM_JWKS_URL tidak diset — middleware auth tidak \
-             dipasang (tiket #7)"
+             dipasang; POST /stock-in dan /stock-out TERBUKA tanpa token \
+             (dev only, jangan expose ke publik)"
         );
     }
 

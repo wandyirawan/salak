@@ -1,18 +1,53 @@
 //! Transport JSON — parse request, validasi bentuk, encode respons.
 //!
-//! Route domain (tiket #6): parity API duwet di `stock`. Router yang
-//! di-merge lewat pomace `boot()` tetap membawa `/healthz` + `/readyz`.
+//! Route domain (tiket #6): parity API duwet di `stock`. Auth sanca
+//! (tiket #7): `pomace::auth::jwt_middleware` dipasang **khusus route
+//! mutasi** (`POST /stock-in`, `POST /stock-out`) — route baca tetap
+//! terbuka (keputusan lihat AGENTS.md §3.1). `/auth/login` di `auth`
+//! juga publik karena dipakai duwet sebelum pegang token.
+//!
 //! Aturan dependency: `api` tidak merender HTML dan hanya memanggil
 //! `domain/` — lihat AGENTS.md §3.
 
-use axum::Router;
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use axum::middleware;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json, Router};
+use pomace::auth::AuthState;
+use serde_json::json;
 
 use crate::state::AppState;
 
+pub mod auth;
 pub mod stock;
 
-/// Router api salak: route stok (parity duwet). Tiap area baru tinggal
-/// `.merge(...)` di sini.
-pub fn routes() -> Router<AppState> {
-    stock::routes()
+/// Router api salak. `auth` = `None` berarti env IAM_* tidak diset
+/// (dev) — route mutasi tetap terbuka tanpa token; `Some` = route mutasi
+/// dijaga JWT RS256. Tiap area baru tinggal `.merge(...)` di sini.
+pub fn routes(auth: Option<Arc<AuthState>>) -> Router<AppState> {
+    let router = stock::read_routes().merge(auth::routes());
+
+    match auth {
+        // Gate mutasi: granate-style — middleware di bawah Extension, jadi
+        // `Extension<Arc<AuthState>>` sudah terisi saat middleware jalan.
+        Some(auth_state) => {
+            let protected = stock::mutating_routes()
+                .layer(middleware::from_fn(pomace::auth::jwt_middleware))
+                .layer(Extension(auth_state));
+            router.merge(protected)
+        }
+        None => router.merge(stock::mutating_routes()),
+    }
+}
+
+/// Error api → JSON `{"detail": "..."}` — bentuk FastAPI totem yang duwet
+/// tampilkan apa adanya di status bar.
+pub(crate) struct ApiError(pub StatusCode, pub String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "detail": self.1 }))).into_response()
+    }
 }
