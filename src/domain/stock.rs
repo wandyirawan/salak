@@ -1,0 +1,294 @@
+//! Use-case perubahan stok. Setiap fungsi menyisipkan SATU baris movement
+//! di dalam transaksi; trigger Postgres (migrations/0002) menerapkan kaki
+//! ke stock. Karena itu: tidak ada jalur perubahan stock yang melewati
+//! movement, dan transfer benar-benar atomik (satu statement, satu tx).
+//!
+//! Nggak ada field produk di sini — master produk milik katalog (#2 salak).
+//! Route API menyusul di tiket #6.
+
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::db::movement::{self, Direction, NewMovement};
+
+/// Error domain stok. kode SQLSTATE `SL00x` berasal dari trigger DB
+/// (migrations/0002) — domain menerjemahkannya jadi kasus bisnis.
+#[derive(Debug)]
+pub enum DomainError {
+    /// qty <= 0 ditolak sebelum menyentuh DB.
+    QtyMustBePositive,
+    /// SKU bukan slug lowercase `[a-z0-9]` yang valid.
+    InvalidSku(String),
+    /// Transfer ke lokasi yang sama tidak ada artinya di buku kas.
+    SameLocation,
+    /// Stok kurang di lokasi asal (trigger SL001; sudah diverifikasi DB).
+    InsufficientStock {
+        sku: String,
+        location: String,
+        requested: i64,
+    },
+    /// Error DB lain diteruskan apa adanya.
+    Database(sqlx::Error),
+}
+
+impl std::fmt::Display for DomainError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::QtyMustBePositive => write!(f, "qty harus > 0"),
+            Self::InvalidSku(s) => write!(f, "sku bukan slug lowercase valid: {s:?}"),
+            Self::SameLocation => write!(f, "lokasi asal dan tujuan transfer sama"),
+            Self::InsufficientStock {
+                sku,
+                location,
+                requested,
+            } => {
+                write!(f, "stok tidak cukup: {sku} di {location} minta {requested}")
+            }
+            Self::Database(e) => write!(f, "db: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for DomainError {}
+
+impl From<sqlx::Error> for DomainError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Database(e)
+    }
+}
+
+/// Normalisasi + validasi sku: trim, lowercase, slug `[a-z0-9]` dengan
+/// pemisah `-` tunggal. CHECK tabel DB menegakkan yang sama — domain
+/// hanya menolak lebih dulu supaya errornya enak dibaca.
+fn normalize_sku(sku: &str) -> Result<String, DomainError> {
+    let sku = sku.trim().to_lowercase();
+    let sah = !sku.is_empty()
+        && !sku.starts_with('-')
+        && !sku.ends_with('-')
+        && sku
+            .split('-')
+            .all(|segmen| !segmen.is_empty() && segmen.bytes().all(|b| b.is_ascii_alphanumeric()));
+    if sah {
+        Ok(sku)
+    } else {
+        Err(DomainError::InvalidSku(sku.trim().to_string()))
+    }
+}
+
+fn ensure_qty(qty: i64) -> Result<(), DomainError> {
+    if qty > 0 {
+        Ok(())
+    } else {
+        Err(DomainError::QtyMustBePositive)
+    }
+}
+
+/// Terjemahkan error insert movement: SL001 (stok kurang dari trigger) jadi
+/// kasus bisnis; sisanya diteruskan.
+fn classify(err: sqlx::Error, sku: &str, location_from: &str, qty: i64) -> DomainError {
+    if err
+        .as_database_error()
+        .is_some_and(|db| db.code().is_some_and(|c| c == "SL001"))
+    {
+        return DomainError::InsufficientStock {
+            sku: sku.to_string(),
+            location: location_from.to_string(),
+            requested: qty,
+        };
+    }
+    DomainError::Database(err)
+}
+
+/// Sisipkan satu movement di transaksinya sendiri (pola "movement insert
+/// (transactional)"). Gagal = tx rollback, stock tak tersentuh.
+async fn record(pool: &PgPool, m: &NewMovement) -> Result<Uuid, DomainError> {
+    let mut tx = pool.begin().await?;
+    let id = movement::insert(&mut *tx, m)
+        .await
+        .map_err(|e| classify(e, &m.sku, m.location_from.as_deref().unwrap_or(""), m.qty))?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_movement(
+    pool: &PgPool,
+    direction: Direction,
+    sku: &str,
+    location_from: Option<String>,
+    location_to: Option<String>,
+    qty: i64,
+    who: &str,
+    reference: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Uuid, DomainError> {
+    let sku = normalize_sku(sku)?;
+    ensure_qty(qty)?;
+    record(
+        pool,
+        &NewMovement {
+            direction,
+            sku,
+            location_from,
+            location_to,
+            qty,
+            reference: reference.map(str::to_string),
+            reason: reason.map(str::to_string),
+            who: who.trim().to_string(),
+        },
+    )
+    .await
+}
+
+/// Terima barang: `in` — stok naik di `location_to`.
+#[allow(clippy::too_many_arguments)]
+pub async fn stock_in(
+    pool: &PgPool,
+    sku: &str,
+    location_to: &str,
+    qty: i64,
+    who: &str,
+    reference: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Uuid, DomainError> {
+    record_movement(
+        pool,
+        Direction::In,
+        sku,
+        None,
+        Some(location_to.to_string()),
+        qty,
+        who,
+        reference,
+        reason,
+    )
+    .await
+}
+
+/// Barang kembali dari pembeli/pelanggan: `return` — stok naik di `location_to`.
+#[allow(clippy::too_many_arguments)]
+pub async fn stock_return(
+    pool: &PgPool,
+    sku: &str,
+    location_to: &str,
+    qty: i64,
+    who: &str,
+    reference: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Uuid, DomainError> {
+    record_movement(
+        pool,
+        Direction::Return,
+        sku,
+        None,
+        Some(location_to.to_string()),
+        qty,
+        who,
+        reference,
+        reason,
+    )
+    .await
+}
+
+/// Koreksi stok naik (mis. hasil opname lebih dari catatan): `adjust`.
+/// Koreksi turun = `stock_out` dengan reason opname — qty selalu > 0.
+#[allow(clippy::too_many_arguments)]
+pub async fn adjust(
+    pool: &PgPool,
+    sku: &str,
+    location: &str,
+    qty: i64,
+    who: &str,
+    reason: Option<&str>,
+) -> Result<Uuid, DomainError> {
+    record_movement(
+        pool,
+        Direction::Adjust,
+        sku,
+        None,
+        Some(location.to_string()),
+        qty,
+        who,
+        None,
+        reason,
+    )
+    .await
+}
+
+/// Jual/keluar: `out` — stok turun di `location_from`; trigger menolak
+/// kalau stok jadi negatif.
+#[allow(clippy::too_many_arguments)]
+pub async fn stock_out(
+    pool: &PgPool,
+    sku: &str,
+    location_from: &str,
+    qty: i64,
+    who: &str,
+    reference: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Uuid, DomainError> {
+    record_movement(
+        pool,
+        Direction::Out,
+        sku,
+        Some(location_from.to_string()),
+        None,
+        qty,
+        who,
+        reference,
+        reason,
+    )
+    .await
+}
+
+/// Mutasi antar lokasi: `transfer` — satu baris movement, satu transaksi,
+/// dua kaki (dari −qty, ke +qty) oleh trigger DB. Ditolak kalau lokasi sama
+/// atau stok di asal kurang; tidak ada keadaan di mana satu sisi pindah dan
+/// yang lain tidak.
+#[allow(clippy::too_many_arguments)]
+pub async fn transfer(
+    pool: &PgPool,
+    sku: &str,
+    location_from: &str,
+    location_to: &str,
+    qty: i64,
+    who: &str,
+    reference: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Uuid, DomainError> {
+    let sku_normal = normalize_sku(sku)?;
+    ensure_qty(qty)?;
+    if location_from
+        .trim()
+        .eq_ignore_ascii_case(location_to.trim())
+    {
+        return Err(DomainError::SameLocation);
+    }
+    record(
+        pool,
+        &NewMovement {
+            direction: Direction::Transfer,
+            sku: sku_normal,
+            location_from: Some(location_from.trim().to_string()),
+            location_to: Some(location_to.trim().to_string()),
+            qty,
+            reference: reference.map(str::to_string),
+            reason: reason.map(str::to_string),
+            who: who.trim().to_string(),
+        },
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sku_dinormalisasi_ke_slug_lowercase() {
+        assert_eq!(normalize_sku(" Kaos-Polo-01 ").unwrap(), "kaos-polo-01");
+        assert!(normalize_sku("kaos merah").is_err());
+        assert!(normalize_sku("-pimpinan").is_err());
+        assert!(normalize_sku("").is_err());
+    }
+}
