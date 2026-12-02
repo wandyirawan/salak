@@ -10,16 +10,18 @@ struktur, dan status: lihat [AGENTS.md](AGENTS.md) (sumber kebenaran).
 
 ## Status
 
-**Scaffold Rust (tiket #4) ✅** — crate + wiring pomace `boot()`
-(telemetry, `/healthz`, `/readyz`, graceful shutdown), config fail-fast,
-pool sqlx, CLI `serve`/`migrate`, compose dev DB, Makefile, test wiring.
-Skema DB & API mengikuti di tiket [#5](../../issues/5)/[#6](../../issues/6).
+**API parity duwet (tiket #6) ✅** — scaffold (tiket #4), skema stock +
+movement + trigger (tiket #5), domain stok (tiket #5), dan route API:
+`POST /stock-in`, `POST /stock-out`, `GET /inventory`, `GET
+/inventory/transactions` — kontrak persis yang dipakai TUI duwet.
+Belum: auth sanca (#7) — **route masih tanpa token, dev only** — dan event
+emission (#8). Kontrak lengkap: [AGENTS.md §3.1](AGENTS.md).
 
 ## Cara jalanin
 
 ```bash
 make db         # postgres 18 dev di localhost:5435 (compose.yaml)
-make migrate    # terapkan migrasi (kosong untuk sekarang — skema di #5)
+make migrate    # terapkan migrasi (skema stock + movement)
 make dev        # server + auto-reload, listen 127.0.0.1:4002
 ```
 
@@ -37,13 +39,25 @@ curl localhost:4002/readyz    # 503 sampai set_ready dipanggil
 ## Test
 
 ```bash
-make test       # cargo test — config fail-fast + smoke wiring boot
+make test       # cargo test — config + smoke boot + skema/trigger + route API
 make clippy     # cargo clippy --all-targets -- -D warnings
 make fmt        # cargo fmt --all
 ```
 
-Smoke test (`tests/boot_smoke.rs`) menyusun router via `build_app` — router
+Test integrasi (`#[sqlx::test]`, butuh `make db`): `tests/db_stock.rs`
+(skema + trigger + domain stok) dan `tests/api_stock.rs` (route parity duwet,
+termasuk replika parser ketat `TransactionRow` duwet). Smoke test
+(`tests/boot_smoke.rs`) menyusun router via `build_app` — router
 yang di-test sama persis dengan yang diserve, tanpa perlu DB nyata (pool lazy).
+
+Contoh hit API:
+
+```bash
+curl -X POST localhost:4002/stock-in -H 'content-type: application/json' \
+  -d '{"sku":"kaos-polo-01","quantity":10,"warehouse_id":1,"reference_id":"PO-1"}'
+curl 'localhost:4002/inventory?sku=kaos-polo-01'
+curl 'localhost:4002/inventory/transactions?limit=50'
+```
 
 ## Tiket
 
@@ -51,8 +65,8 @@ yang di-test sama persis dengan yang diserve, tanpa perlu DB nyata (pool lazy).
 - Sub-tiket:
   - [#3](../../issues/3) — 3a totem: arsipkan stack lama (branch + tag totem) ✅
   - [#4](../../issues/4) — 3b scaffold Rust di atas pomace ✅
-  - [#5](../../issues/5) — 3c skema stock per (sku, lokasi) + movement + trigger
-  - [#6](../../issues/6) — 3d API parity duwet TUI
+  - [#5](../../issues/5) — 3c skema stock per (sku, lokasi) + movement + trigger ✅
+  - [#6](../../issues/6) — 3d API parity duwet TUI ✅ (auth menyusul di #7)
   - [#7](../../issues/7) — 3e auth sanca (aud `salak`) + redaction pomace
   - [#8](../../issues/8) — 3f emit `rumman.inventory.stock.changed`
   - [#9](../../issues/9) — 3g parity test vs totem (oracle)

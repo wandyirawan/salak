@@ -22,14 +22,45 @@ ditulis ulang di sini.
 - API parity duwet TUI masuk tiket #6 — salak awalnya dibaca/mutasi dari TUI
   duwet, jadi bentuk respons mengikuti kebutuhan itu.
 
-### Status saat ini (tiket #4)
+### Status saat ini (tiket #6)
 
-**Scaffold.** Yang sudah ada: crate Rust (edition 2024), wiring pomace
-`boot()` (telemetry + `/healthz` + `/readyz` + serve graceful shutdown),
-config fail-fast, pool sqlx, CLI `serve`/`migrate`, compose dev DB, Makefile,
-test wiring. **Belum ada: skema DB (tiket #5), route domain (tiket #6), auth
-sanca (tiket #7), event emission (tiket #8).** Jangan menambah fitur di luar
-tiket sebelum fondasi ini direview.
+**API parity duwet.** Yang sudah ada: crate Rust (edition 2024), wiring
+pomace `boot()`, config fail-fast, pool sqlx, CLI `serve`/`migrate`, compose
+dev DB, skema stock + movement + trigger (tiket #5), domain stok (tiket #5),
+dan route API parity duwet (tiket #6): `POST /stock-in`, `POST /stock-out`,
+`GET /inventory`, `GET /inventory/transactions` — lihat §3.1 API. **Belum
+ada: auth sanca (tiket #7 — route BERTULIS unauthenticated sampai #7),
+registry pomace (ikuti #7), event emission (tiket #8).**
+
+## 3.1 API (parity duwet, tiket #6)
+
+Sumber kontrak: TUI duwet (`duwet/src/main.rs`) + arsip totem. Product
+master (products/categories/warehouses) **bukan** route salak — milik
+katalog granate (tiket #2); tab Products/Categories/Warehouses duwet
+menunjuk katalog.
+
+| Route | Method | Request | Response | Error |
+|---|---|---|---|---|
+| `/stock-in` | POST | `{sku, quantity, warehouse_id (angka|string), reference_id?, notes?, location?}` | baris movement `{id: uuid, direction, sku, location_from, location_to, qty, reference, reason, who, occurred_at}` | 400 `{"detail": "..."}`; 500 `{"detail": "Internal server error"}` |
+| `/stock-out` | POST | idem | idem | 400 `{"detail": "Insufficient stock"}` (stok kurang — teks persis totem) |
+| `/inventory` | GET | `?sku=&location=` (sku kosong = semua) | array `{sku, location, qty, real_qty}`; sku tak dikenal → 404 `{"detail": "SKU not found"}` | 400/404/500 |
+| `/inventory/transactions` | GET | `?limit=` (default 50, maks 200), `?sku=` | array baris compat duwet | 400/500 |
+
+Shim compat yang disengaja (jangan dihapus sampai duwet dimigrasi):
+
+- **`warehouse_id` angka → `location` teks.** Duwet mengirim `warehouse_id`
+  bilangan; salak menyimpan lokasi sebagai teks. Angka dipetakan 1:1 ke
+  string lokasi (`1` → `"1"`). Jalur native: field `location` teks.
+- **Baris transactions** menambahkan `id`/`product_id`/`warehouse_id`
+  numerik agar parser ketat `TransactionRow` duwet lolos: `id` = nomor urut
+  baris respons (bukan identitas), `product_id`/`warehouse_id` = 0.
+  Identitas nyata: `movement_id` (uuid v7); kaki lokasi: `location_from`/
+  `location_to`; `delta_qty` bertanda (`out` negatif, `transfer` 0 karena
+  dua kaki, lainnya positif); `product_name` = null (milik katalog).
+- **`who` = `system:duwet`** placeholder — #7 mengganti dengan sub JWT.
+
+Auth: belum dipasang (tiket #7). Route di atas saat ini bisa di-hit tanpa
+token — dev only, jangan expose ke publik sebelum #7.
 
 ## 2. Invariant yang tidak boleh dilanggar
 
@@ -67,7 +98,7 @@ config.rs  state.rs  startup.rs  infrastruktur
   (JSON), tidak ada console seperti sanca. Ini membedakan salak dari sanca:
   satu muka, bukan dua.
 - `db/` tidak boleh `use crate::api` atau `crate::domain`. Hanya SQL + tipe.
-- `domain/` (tiket #5, belum ada) boleh memanggil `db/`, tidak merender HTML.
+- `domain/` (tiket #5) boleh memanggil `db/`, tidak merender HTML.
 - `api/` hanya memanggil `domain/`.
 - Tanpa `mod.rs` — gaya Rust 2018+: `api.rs` + `api/`, `db.rs` + `db/`.
 
@@ -80,7 +111,7 @@ config.rs  state.rs  startup.rs  infrastruktur
 ├── .env.example               # nama variabel, tanpa nilai
 ├── compose.yaml               # postgres 18 dev, port 5435 (beda dari sanca 5433)
 ├── Makefile                   # db, dev, migrate, prepare, test, clippy
-├── migrations/                # kosong — skema masuk tiket #5
+├── migrations/                # 0001 stock+movement, 0002 trigger (tiket #5)
 ├── src/
 │   ├── main.rs                # parse CLI → serve | migrate
 │   ├── lib.rs                 # deklarasi modul (crate lib, untuk tests/)
@@ -88,11 +119,14 @@ config.rs  state.rs  startup.rs  infrastruktur
 │   ├── config.rs              # env → Config, fail-fast, lewat pomace::config
 │   ├── state.rs               # AppState { cfg, pool, auth? }
 │   ├── startup.rs             # build_app() → Router; run() → serve
-│   ├── api.rs                 # router (kosong — route di tiket #6)
+│   ├── api.rs                 # router: route stok parity duwet (tiket #6)
+│   ├── api/stock.rs           # handler /stock-in|out, /inventory*, error `{"detail"}`
 │   └── db.rs                  # pool init (eager + lazy); query di tiket #5
 ├── tests/
 │   ├── config.rs              # fail-fast config (reader tiruan, no env race)
-│   └── boot_smoke.rs          # build_app: healthz 200, readyz 503 sebelum ready
+│   ├── boot_smoke.rs          # build_app: healthz 200, readyz 503 sebelum ready
+│   ├── db_stock.rs            # skema + trigger + domain stok (sqlx::test)
+│   └── api_stock.rs           # route parity duwet + parser ketat duwet (sqlx::test)
 └── .github/workflows/ci.yml   # fmt + clippy -D warnings + test
 ```
 
