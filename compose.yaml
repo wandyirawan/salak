@@ -1,0 +1,26 @@
+# salak dev database (postgres 18). Port 5435 sengaja beda dari sanca (5433)
+# supaya `make db` dua service tidak saling tabrak.
+name: salak
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: salak
+      POSTGRES_PASSWORD: salak
+      POSTGRES_DB: salak_dev
+    ports:
+      - "5435:5432"
+    volumes:
+      # PG18: PGDATA=/var/lib/postgresql/18/docker dan VOLUME=/var/lib/postgresql.
+      # Mount di /var/lib/postgresql (pola sanca) supaya data tidak hilang
+      # tiap container di-recreate.
+      - salak_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U salak -d salak_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  salak_pgdata:
