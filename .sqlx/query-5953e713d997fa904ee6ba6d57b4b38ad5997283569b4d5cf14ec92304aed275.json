@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT who FROM movement LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "who",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "who"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5953e713d997fa904ee6ba6d57b4b38ad5997283569b4d5cf14ec92304aed275"
+}

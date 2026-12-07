@@ -46,6 +46,12 @@ pub struct NewMovement {
     pub reason: Option<String>,
     /// User sub IAM atau aktor sistem; wajib.
     pub who: String,
+    /// Jenis dokumen sumber (mis. `goods_receipt`); NULL untuk input manual.
+    pub reference_type: Option<String>,
+    /// Id dokumen sumber (mis. id GR di belimbing).
+    pub reference_id: Option<String>,
+    /// Waktu kejadian dari dokumen; `None` = now() DB.
+    pub occurred_at: Option<time::OffsetDateTime>,
 }
 
 /// Satu baris riwayat movement. Serialize dipakai api (#6) untuk respons
@@ -72,8 +78,9 @@ pub struct Movement {
 pub async fn insert(exec: impl PgExecutor<'_>, m: &NewMovement) -> Result<Uuid, sqlx::Error> {
     let row = sqlx::query!(
         r#"
-        INSERT INTO movement (direction, sku, location_from, location_to, qty, reference, reason, who)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO movement (direction, sku, location_from, location_to, qty, reference, reason, who,
+                              reference_type, reference_id, occurred_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, now()))
         RETURNING id
         "#,
         m.direction as Direction,
@@ -84,6 +91,9 @@ pub async fn insert(exec: impl PgExecutor<'_>, m: &NewMovement) -> Result<Uuid, 
         m.reference,
         m.reason,
         m.who,
+        m.reference_type,
+        m.reference_id,
+        m.occurred_at,
     )
     .fetch_one(exec)
     .await?;

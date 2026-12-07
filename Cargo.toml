@@ -13,6 +13,8 @@ sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-rustls", "postgres
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
 async-nats = "0.53.0"
+# StreamExt untuk konsumen JetStream (tiket #11) + test subscriber.
+futures-util = "0.3"
 reqwest = { version = "0.12", features = ["json"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "fmt"] }
@@ -25,9 +27,6 @@ time = { version = "0.3", features = ["serde", "serde-well-known", "macros"] }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
-# Test event: subscribe `rumman.inventory.>` terhadap nats server nyata
-# (CI service / compose `nats`). StreamExt untuk Subscriber async-nats.
-futures-util = "0.3"
 # Test auth: generate RSA key in-test, sign token, stub JWKS endpoint
 # (mirror granate's auth test technique). Same version as the one used by pomace.
 jsonwebtoken = "9.3.1"

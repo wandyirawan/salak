@@ -10,6 +10,7 @@
 pub mod api;
 pub mod cli;
 pub mod config;
+pub mod consumer;
 pub mod db;
 pub mod domain;
 pub mod events;

@@ -51,6 +51,14 @@ YANG SAMA (§7), worker tokio mem-poll dan menerbitkan
 header `Nats-Msg-Id` (dedupe). `NATS_URL` tidak diset = worker mati dengan
 warning boot (pola "auth warn" #7), event tertahan di outbox. Redaksi log
 menyala default `strict` lewat pomace `boot()` (rev pin `1515934`).
+**Konsumen GR (tiket #11):** salak sekarang juga **consumer**
+`rumman.procurement.goods_received`. Dokumen GR dari belimbing diterjemahkan
+jadi movement `in` (idempotent per `event_id`), dengan jejak dokumen
+`reference_type = 'goods_receipt'` + `reference_id = <gr_id>`. Event yang
+tidak sah masuk `consumer_dead_letter` (tidak di-skip diam-diam); error DB
+sementara tidak di-ACK supaya JetStream retry. Kode: `src/consumer.rs` +
+`src/domain/goods_receipt.rs`, migrasi `0004`.
+
 **Belum ada: registry pomace (skeleton di pomace; enforcement scope-based,
 salak memakai gate role `MUTATING_ROLES` dulu — tiket menyusul).**
 
@@ -257,7 +265,7 @@ pertama. Semua bacaan lewat helper `pomace::config` (`required_env` /
 | `IAM_JWT_AUDIENCE` | — | — | app slug `salak`; aud tetap wajib ada di token walau tidak diset |
 | `IAM_APP_SLUG` | — | `salak` | slug app yang disuntikkan body `/auth/login` |
 | `MUTATING_ROLES` | — | `admin,superadmin` | role yang boleh mutasi; `["*"]` = semua role |
-| `NATS_URL` | — | — | server NATS (`nats://localhost:4225` dev compose); diset = outbox worker menyala, tidak diset = worker mati + warning (event menunggu di tabel `event_outbox`) |
+| `NATS_URL` | — | — | server NATS (`nats://localhost:4225` dev compose); diset = outbox worker + konsumen `goods_received` menyala; tidak diset = keduanya mati + warning (event tertahan / GR tidak dikonsumsi) |
 
 Aturan IAM_*: **keduanya kosong atau keduanya terisi** — setengah config
 lebih berbahaya daripada tidak ada. `IAM_*` tidak diset = middleware auth
@@ -311,6 +319,14 @@ berubah), SKU immutable sebagai join key. Salak producer untuk domain
   qty, reason, reference, who}`).
 - `rumman.inventory.stock.low` — opsional, kalau threshold dipakai
   (belum).
+
+Salak juga **konsumen** (tiket #11):
+
+- `rumman.procurement.goods_received` → movement `in` per baris GR.
+  Stream `RUMMAN_PROCUREMENT` (jambu), durable `salak-goods-received`.
+  `reference_type/reference_id` = `goods_receipt` / id GR; `who` =
+  `received_by` (fallback `system:belimbing`). Dedupe `event_id` di
+  `processed_events` (satu TX dengan movement).
 
 ### Mekanisme: transactional outbox
 
