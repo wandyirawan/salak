@@ -1,5 +1,7 @@
 # Salak — Inventory Core Rumman
 
+[![Powered by Rust](https://img.shields.io/badge/powered%20by-Rust-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+
 Salak itu buku kas Rumman: satu sumber kebenaran soal **sku → stock** (per lokasi),
 movement, dan mutasi gudang. Di-rewrite ke **Rust** di atas kit [pomace](https://github.com/wandyirawan/pomace) —
 Python/FastAPI + Granian yang lama sudah dipensiunkan. Kontrak ekosistem,
