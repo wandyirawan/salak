@@ -147,6 +147,9 @@ async fn record_movement(
             reference: reference.map(str::to_string),
             reason: reason.map(str::to_string),
             who: who.trim().to_string(),
+            reference_type: None,
+            reference_id: None,
+            occurred_at: None,
         },
     )
     .await
@@ -287,6 +290,9 @@ pub async fn transfer(
             reference: reference.map(str::to_string),
             reason: reason.map(str::to_string),
             who: who.trim().to_string(),
+            reference_type: None,
+            reference_id: None,
+            occurred_at: None,
         },
     )
     .await

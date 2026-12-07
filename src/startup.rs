@@ -31,18 +31,23 @@ pub async fn run() -> anyhow::Result<()> {
     // Worker outbox → NATS (tiket #8): NATS_URL diset = spawn setelah pool
     // siap; tidak diset = worker mati + warning, event menunggu di tabel
     // event_outbox (pola "auth warn" tiket #7 — dev tanpa NATS tetap jalan).
-    let worker = match &cfg.nats_url {
+    // Dua arah: producer (outbox → NATS) dan konsumen GR (NATS → movement).
+    let (worker, consumer) = match &cfg.nats_url {
         Some(url) => {
             let handle = crate::events::spawn(state.pool.clone(), url.clone());
-            tracing::info!(nats_url = %url, "outbox worker menyala");
-            Some(handle)
+            let consumer = crate::events::spawn_consumer(state.pool.clone(), url.clone());
+            tracing::info!(
+                nats_url = %url,
+                "outbox worker + konsumen goods_received menyala"
+            );
+            (Some(handle), Some(consumer))
         }
         None => {
             tracing::warn!(
-                "NATS_URL tidak diset — outbox worker tidak dijalankan; \
-                 event menumpuk di tabel event_outbox (dev only)"
+                "NATS_URL tidak diset — outbox worker dan konsumen \
+                 goods_received tidak dijalankan (dev only)"
             );
-            None
+            (None, None)
         }
     };
 
@@ -64,6 +69,10 @@ pub async fn run() -> anyhow::Result<()> {
     if let Some(worker) = worker {
         worker.stop();
         worker.join().await;
+    }
+    if let Some(consumer) = consumer {
+        consumer.stop();
+        consumer.join().await;
     }
     result
 }

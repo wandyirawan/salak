@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reference_type, reference_id, reference, reason, who\n           FROM movement WHERE sku = 'kaos-polo'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reference_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reference_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "reference_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reference_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reference"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "who",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "who"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "73aed4e05bbc8f27388988b7ba57cb3da592b24a42e837d93c3d71f625cccd71"
+}
