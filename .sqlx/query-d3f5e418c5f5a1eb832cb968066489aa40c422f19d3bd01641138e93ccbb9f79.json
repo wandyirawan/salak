@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO known_skus (sku, product_id, variant_id, status)\n        VALUES ($1, $2, $3, $4)\n        ON CONFLICT (sku) DO UPDATE\n          SET product_id = EXCLUDED.product_id,\n              variant_id = EXCLUDED.variant_id,\n              status = EXCLUDED.status,\n              updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3f5e418c5f5a1eb832cb968066489aa40c422f19d3bd01641138e93ccbb9f79"
+}

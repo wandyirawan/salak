@@ -234,3 +234,11 @@ pub fn spawn_consumer(pool: sqlx::PgPool, nats_url: String) -> WorkerHandle {
     let task = tokio::spawn(crate::consumer::run(pool, nats_url, rx));
     WorkerHandle { shutdown: tx, task }
 }
+
+/// Konsumen `rumman.catalog.*` (tiket #13). Handle-nya mengikuti pola
+/// worker outbox: stop + join saat shutdown.
+pub fn spawn_catalog_consumer(pool: sqlx::PgPool, nats_url: String) -> WorkerHandle {
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(crate::catalog_consumer::run(pool, nats_url, rx));
+    WorkerHandle { shutdown: tx, task }
+}

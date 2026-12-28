@@ -108,6 +108,10 @@ fn classify(err: sqlx::Error, sku: &str, location_from: &str, qty: i64) -> Domai
 /// berarti tidak ada movement dan tidak ada event. Worker
 /// (src/events.rs) yang menerbitkannya ke NATS belakangan.
 async fn record(pool: &PgPool, m: &NewMovement) -> Result<Uuid, DomainError> {
+    // Peringatan SKU asing hanya (tiket #13): cache known_skus diisi
+    // konsumen katalog; kosong = standalone tanpa peringatan. Tidak
+    // pernah menggagalkan movement — ceknya best-effort di katalog.
+    crate::domain::catalog::warn_if_unknown(pool, &m.sku).await;
     let mut tx = pool.begin().await?;
     let id = movement::insert(&mut *tx, m)
         .await
