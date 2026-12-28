@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT qty FROM stock WHERE sku = 'sku-asing' AND location = 'gudang-jkt'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "qty",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "stock",
+            "name": "qty"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8fee2a7a6ab8da8d90ae88254784c0ccd6e4306685f6c5efca1f5ad4e13607a3"
+}

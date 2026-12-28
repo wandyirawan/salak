@@ -8,6 +8,7 @@
 //! Kontrak ekosistem (JWT, event, registry) ada di `AGENTS.md`.
 
 pub mod api;
+pub mod catalog_consumer;
 pub mod cli;
 pub mod config;
 pub mod consumer;

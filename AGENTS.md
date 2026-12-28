@@ -58,6 +58,15 @@ jadi movement `in` (idempotent per `event_id`), dengan jejak dokumen
 tidak sah masuk `consumer_dead_letter` (tidak di-skip diam-diam); error DB
 sementara tidak di-ACK supaya JetStream retry. Kode: `src/consumer.rs` +
 `src/domain/goods_receipt.rs`, migrasi `0004`.
+**Konsumen katalog (tiket #13):** salak juga **consumer**
+`rumman.catalog.*` dari lengkeng ke cache `known_skus` (migrasi `0005`):
+`variant.created` meng-upsert SKU, `product.archived` menandai semua SKU
+produk itu `archived`, `product.created`/`updated` hanya dedupe tanpa
+baris cache (payload produk tidak membawa SKU). Cek SKU asing di jalur
+movement = **warning saja** (keputusan terkunci): movement tetap berhasil
+persis seperti sebelumnya, dan cache kosong (standalone) = tanpa
+peringatan. Kode: `src/catalog_consumer.rs` + `src/domain/catalog.rs` +
+`src/db/known_sku.rs`. Kontrak di §7.
 
 **Belum ada: registry pomace (skeleton di pomace; enforcement scope-based,
 salak memakai gate role `MUTATING_ROLES` dulu — tiket menyusul).**
@@ -179,7 +188,8 @@ config.rs  state.rs  startup.rs  infrastruktur
 ├── .env.example               # nama variabel, tanpa nilai
 ├── compose.yaml               # postgres 18 dev (5435) + nats dev (4225, tiket #8)
 ├── Makefile                   # db, nats, dev, migrate, prepare, test, clippy
-├── migrations/                # 0001 stock+movement, 0002 trigger (#5), 0003 outbox (#8)
+├── migrations/                # 0001 stock+movement, 0002 trigger (#5), 0003 outbox (#8),
+│                              # 0004 konsumen GR (#11), 0005 known_skus (#13)
 ├── src/
 │   ├── main.rs                # parse CLI → serve | migrate
 │   ├── lib.rs                 # deklarasi modul (crate lib, untuk tests/)
@@ -194,6 +204,10 @@ config.rs  state.rs  startup.rs  infrastruktur
 │   ├── db/movement.rs         # insert + riwayat movement (tiket #5/#6)
 │   ├── db/stock.rs            # baca stock (tiket #5)
 │   ├── db/outbox.rs           # event_outbox: enqueue/poll/mark (tiket #8)
+│   ├── db/known_sku.rs        # cache known_skus: upsert/arsip/status (tiket #13)
+│   ├── catalog_consumer.rs    # konsumen rumman.catalog.* (tiket #13)
+│   ├── domain/catalog.rs      # use-case cache katalog + warn SKU asing (#13)
+│   ├── domain/goods_receipt.rs # use-case GR -> movement (tiket #11)
 │   ├── domain/stock.rs        # use-case stok; record() = movement + outbox SATU tx
 │   └── events.rs              # envelope v0 + worker outbox → NATS (tiket #8)
 ├── tests/
@@ -265,7 +279,7 @@ pertama. Semua bacaan lewat helper `pomace::config` (`required_env` /
 | `IAM_JWT_AUDIENCE` | — | — | app slug `salak`; aud tetap wajib ada di token walau tidak diset |
 | `IAM_APP_SLUG` | — | `salak` | slug app yang disuntikkan body `/auth/login` |
 | `MUTATING_ROLES` | — | `admin,superadmin` | role yang boleh mutasi; `["*"]` = semua role |
-| `NATS_URL` | — | — | server NATS (`nats://localhost:4225` dev compose); diset = outbox worker + konsumen `goods_received` menyala; tidak diset = keduanya mati + warning (event tertahan / GR tidak dikonsumsi) |
+| `NATS_URL` | — | — | server NATS (`nats://localhost:4225` dev compose); diset = outbox worker + konsumen `goods_received` + konsumen katalog menyala; tidak diset = ketiganya mati + warning (event tertahan / GR tidak dikonsumsi / cache katalog tidak terisi) |
 
 Aturan IAM_*: **keduanya kosong atau keduanya terisi** — setengah config
 lebih berbahaya daripada tidak ada. `IAM_*` tidak diset = middleware auth
@@ -327,6 +341,32 @@ Salak juga **konsumen** (tiket #11):
   `reference_type/reference_id` = `goods_receipt` / id GR; `who` =
   `received_by` (fallback `system:belimbing`). Dedupe `event_id` di
   `processed_events` (satu TX dengan movement).
+
+Salak juga **konsumen katalog** (tiket #13, producer lengkeng):
+
+- `rumman.catalog.variant.created` → upsert `known_skus`
+  (`data` = `{variant_id, product_id, sku, status, option_values,
+  base_unit_id}`; `event_id` = id varian). Satu-satunya event pembawa SKU.
+- `rumman.catalog.product.archived` → semua baris `known_skus` produk itu
+  (`data.product_id`) berstatus `archived`.
+- `rumman.catalog.product.created` / `product.updated` → dedupe saja di
+  `processed_events`, tanpa baris cache (payload produk tidak membawa SKU;
+  SKU menyusul lewat `variant.created`).
+
+Stream `RUMMAN_CATALOG` (jambu), durable `salak-catalog`, filter
+`rumman.catalog.>`. Payload tidak sah (sku bukan slug, field wajib hilang,
+topik tak dikenal) → `consumer_dead_letter` disimpan utuh + ACK; error DB
+sementara → tidak di-ACK (JetStream retry). Skema `known_skus` (0005):
+`sku` PK (CHECK slug sama dengan `stock`/`movement`), `product_id`,
+`variant_id`, `status` teks bebas dari katalog, `seen_at`/`updated_at`.
+
+**Aturan peringatan SKU (keputusan terkunci):** di jalur pembuatan movement
+(`domain::stock::record` — mencakup stock-in/out/transfer/adjust/return),
+kalau cache **tidak kosong** dan SKU tidak ada di `known_skus` atau
+statusnya `archived` → `tracing::warn!` dengan sku, **movement tetap
+berhasil persis seperti sebelumnya** (tidak ada penolakan, tidak ada
+perubahan bentuk respons/error API). Cache kosong = salak standalone
+tanpa lengkeng → tanpa peringatan. Bentuk API parity (§3.1) tidak berubah.
 
 ### Mekanisme: transactional outbox
 

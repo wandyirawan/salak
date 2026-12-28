@@ -2,6 +2,7 @@
 //! dependency: `db` tidak boleh `use crate::api` (lihat AGENTS.md §3);
 //! SQL lewat macro `query!`/`query_as!`, cache `.sqlx/` di-commit.
 
+pub mod known_sku;
 pub mod movement;
 pub mod outbox;
 pub mod stock;
