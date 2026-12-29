@@ -53,6 +53,7 @@ pub fn read_routes() -> Router<AppState> {
     Router::new()
         .route("/inventory", get(inventory))
         .route("/inventory/transactions", get(transactions))
+        .route("/known-skus", get(known_skus))
 }
 
 /// `who` untuk baris movement: klaim `sub` dari token terverifikasi,
@@ -251,11 +252,59 @@ async fn inventory(
     let items: Vec<Value> = rows
         .iter()
         .map(|s| {
+            // `product_name`/`variant_label` (tiket #14) dari cache
+            // `known_skus`; null bila SKU asing/standalone. Field lama
+            // (`real_qty`) tidak berubah — parser duwet tetap lolos.
             json!({
                 "sku": s.sku,
                 "location": s.location,
                 "qty": s.qty,
                 "real_qty": s.qty,
+                "product_name": s.product_name,
+                "variant_label": s.variant_label,
+            })
+        })
+        .collect();
+    Ok(Json(Value::Array(items)))
+}
+
+/// Query `GET /known-skus` — paging terbatas (tiket #14): kandidat
+/// sheet opname & autocomplete UI. `limit` default 100, maks 500;
+/// `offset` default 0.
+#[derive(Debug, Deserialize)]
+struct KnownSkusQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+/// `GET /known-skus` — daftar SKU dikenal katalog yang masih aktif
+/// (produk `archived` tidak muncul), urut SKU. Array baris
+/// `{sku, product_id, variant_id, status, product_name, variant_label}`.
+async fn known_skus(
+    State(state): State<AppState>,
+    Query(q): Query<KnownSkusQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let rows = crate::domain::catalog::list_known_skus(&state.pool, limit, offset)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "db error pada known-skus");
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error".into(),
+            )
+        })?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|k| {
+            json!({
+                "sku": k.sku,
+                "product_id": k.product_id,
+                "variant_id": k.variant_id,
+                "status": k.status,
+                "product_name": k.product_name,
+                "variant_label": k.variant_label,
             })
         })
         .collect();
@@ -283,7 +332,8 @@ fn iso(dt: &time::OffsetDateTime) -> String {
 ///   identitas movement = `movement_id` (uuid).
 /// * `delta_qty` bertanda: `out` negatif, lainnya positif, `transfer` 0
 ///   (net dua kaki; kaki asli di `location_from`/`location_to`).
-/// * `product_name` null — milik katalog (tiket #2).
+/// * `product_name`/`variant_label` dari cache `known_skus` (tiket #14);
+///   null bila SKU tidak dikenal katalog.
 async fn transactions(
     State(state): State<AppState>,
     Query(q): Query<TxnQuery>,
@@ -314,7 +364,8 @@ async fn transactions(
                 "reference_id": m.reference,
                 "notes": m.reason,
                 "created_at": iso(&m.occurred_at),
-                "product_name": Value::Null,
+                "product_name": m.product_name,
+                "variant_label": m.variant_label,
                 "sku": m.sku,
                 "direction": m.direction.as_str(),
                 "location_from": m.location_from,

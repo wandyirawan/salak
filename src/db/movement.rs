@@ -56,6 +56,8 @@ pub struct NewMovement {
 
 /// Satu baris riwayat movement. Serialize dipakai api (#6) untuk respons
 /// JSON — direction lowercase, `occurred_at` RFC3339 string.
+/// `product_name`/`variant_label` (tiket #14) dari LEFT JOIN cache
+/// `known_skus` pada query baca — NULL bila SKU tidak dikenal katalog.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Movement {
     pub id: Uuid,
@@ -70,6 +72,8 @@ pub struct Movement {
     /// RFC3339 saat diserialisasi (api #6) — bukan tuple time default.
     #[serde(with = "time::serde::rfc3339")]
     pub occurred_at: time::OffsetDateTime,
+    pub product_name: Option<String>,
+    pub variant_label: Option<String>,
 }
 
 /// Sisipkan satu movement. Trigger DB langsung menerapkannya ke stock di
@@ -110,11 +114,13 @@ pub async fn history(
     sqlx::query_as!(
         Movement,
         r#"
-        SELECT id, direction AS "direction: Direction", sku, location_from, location_to,
-               qty, reference, reason, who, occurred_at
-        FROM movement
-        WHERE sku = $1
-        ORDER BY occurred_at DESC, id DESC
+        SELECT m.id, m.direction AS "direction: Direction", m.sku, m.location_from, m.location_to,
+               m.qty, m.reference, m.reason, m.who, m.occurred_at,
+               ks.product_name, ks.variant_label
+        FROM movement m
+        LEFT JOIN known_skus ks ON ks.sku = m.sku
+        WHERE m.sku = $1
+        ORDER BY m.occurred_at DESC, m.id DESC
         LIMIT $2
         "#,
         sku,
@@ -134,11 +140,13 @@ pub async fn list(
     sqlx::query_as!(
         Movement,
         r#"
-        SELECT id, direction AS "direction: Direction", sku, location_from, location_to,
-               qty, reference, reason, who, occurred_at
-        FROM movement
-        WHERE ($1::text IS NULL OR sku = $1)
-        ORDER BY occurred_at DESC, id DESC
+        SELECT m.id, m.direction AS "direction: Direction", m.sku, m.location_from, m.location_to,
+               m.qty, m.reference, m.reason, m.who, m.occurred_at,
+               ks.product_name, ks.variant_label
+        FROM movement m
+        LEFT JOIN known_skus ks ON ks.sku = m.sku
+        WHERE ($1::text IS NULL OR m.sku = $1)
+        ORDER BY m.occurred_at DESC, m.id DESC
         LIMIT $2
         "#,
         sku,
@@ -153,10 +161,12 @@ pub async fn by_id(exec: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Movemen
     sqlx::query_as!(
         Movement,
         r#"
-        SELECT id, direction AS "direction: Direction", sku, location_from, location_to,
-               qty, reference, reason, who, occurred_at
-        FROM movement
-        WHERE id = $1
+        SELECT m.id, m.direction AS "direction: Direction", m.sku, m.location_from, m.location_to,
+               m.qty, m.reference, m.reason, m.who, m.occurred_at,
+               ks.product_name, ks.variant_label
+        FROM movement m
+        LEFT JOIN known_skus ks ON ks.sku = m.sku
+        WHERE m.id = $1
         "#,
         id,
     )
@@ -172,11 +182,13 @@ pub async fn by_reference(
     sqlx::query_as!(
         Movement,
         r#"
-        SELECT id, direction AS "direction: Direction", sku, location_from, location_to,
-               qty, reference, reason, who, occurred_at
-        FROM movement
-        WHERE reference = $1
-        ORDER BY occurred_at ASC, id ASC
+        SELECT m.id, m.direction AS "direction: Direction", m.sku, m.location_from, m.location_to,
+               m.qty, m.reference, m.reason, m.who, m.occurred_at,
+               ks.product_name, ks.variant_label
+        FROM movement m
+        LEFT JOIN known_skus ks ON ks.sku = m.sku
+        WHERE m.reference = $1
+        ORDER BY m.occurred_at ASC, m.id ASC
         "#,
         reference,
     )

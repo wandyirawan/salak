@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, direction AS \"direction: Direction\", sku, location_from, location_to,\n               qty, reference, reason, who, occurred_at\n        FROM movement\n        WHERE id = $1\n        ",
+  "query": "\n        SELECT m.id, m.direction AS \"direction: Direction\", m.sku, m.location_from, m.location_to,\n               m.qty, m.reference, m.reason, m.who, m.occurred_at,\n               ks.product_name, ks.variant_label\n        FROM movement m\n        LEFT JOIN known_skus ks ON ks.sku = m.sku\n        WHERE m.sku = $1\n        ORDER BY m.occurred_at DESC, m.id DESC\n        LIMIT $2\n        ",
   "describe": {
     "columns": [
       {
@@ -125,11 +125,34 @@
             "name": "occurred_at"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "product_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "known_skus",
+            "name": "product_name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "variant_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "known_skus",
+            "name": "variant_label"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Text",
+        "Int8"
       ]
     },
     "nullable": [
@@ -142,8 +165,10 @@
       true,
       true,
       false,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "7e05e5360eb02e30fabcf5ef5aa9f74e880f6822ae14f603681601da80dc58f8"
+  "hash": "675c89daee21f9f2205afe84acb5f225c8c996143e24ecc40fc046dc85c3fe45"
 }

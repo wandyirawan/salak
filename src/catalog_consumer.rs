@@ -46,22 +46,28 @@ struct IncomingEnvelope<T> {
     data: T,
 }
 
-/// `data` event produk. Field lain (`slug`, `name`, `status`,
-/// `category_id`) tidak dipakai cache — sengaja tidak dideklarasikan;
-/// yang wajib hanya `product_id` penanda pemilik SKU.
+/// `data` event produk. `name` dipakai cache tampilan (tiket #14);
+/// field lain (`slug`, `status`, `category_id`) tidak dipakai cache —
+/// sengaja tidak dideklarasikan. `name` opsional di salak: producer
+/// lengkeng selalu mengirimnya, tapi event lama tanpa nama tidak boleh
+/// jadi dead letter hanya karena itu.
 #[derive(Debug, Deserialize)]
 struct ProductPayload {
     product_id: Uuid,
+    #[serde(default)]
+    name: Option<String>,
 }
 
-/// `data` event `variant.created`. `option_values`/`base_unit_id` milik
-/// katalog, tidak dipakai cache salak.
+/// `data` event `variant.created`. `option_values` jadi label varian
+/// (tiket #14); `base_unit_id` milik katalog, tidak dipakai cache salak.
 #[derive(Debug, Deserialize)]
 struct VariantPayload {
     variant_id: Uuid,
     product_id: Uuid,
     sku: String,
     status: String,
+    #[serde(default)]
+    option_values: Option<serde_json::Value>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -112,11 +118,26 @@ pub async fn handle_catalog(
             let envelope = parse_envelope::<VariantPayload>(pool, topic, event_id, &value).await?;
             match envelope {
                 Ok(env) => {
+                    // Label dari `option_values` (tiket #14): bukan
+                    // object = payload rusak → dead letter, pola sama
+                    // dengan `ApplyError::Invalid` domain.
+                    let variant_label = match env.data.option_values.as_ref() {
+                        Some(v) => match catalog::variant_label(v) {
+                            Ok(label) => label,
+                            Err(ApplyError::Invalid(msg)) => {
+                                catalog::dead_letter(pool, event_id, topic, &msg, &value).await?;
+                                return Ok(HandleOutcome::DeadLettered(msg));
+                            }
+                            Err(ApplyError::Database(e)) => return Err(anyhow::Error::new(e)),
+                        },
+                        None => None,
+                    };
                     let variant = VariantCreated {
                         variant_id: env.data.variant_id,
                         product_id: env.data.product_id,
                         sku: env.data.sku,
                         status: env.data.status,
+                        variant_label,
                     };
                     catalog::apply_variant_created(pool, env.event_id, topic, &variant).await
                 }
@@ -133,13 +154,20 @@ pub async fn handle_catalog(
                 Err(outcome) => return Ok(outcome),
             }
         }
-        // product.created / product.updated: dedupe saja (lihat domain::catalog).
+        // product.created / product.updated: simpan nama produk
+        // (tiket #14, lihat domain::catalog).
         _ => {
             let envelope = parse_envelope::<ProductPayload>(pool, topic, event_id, &value).await?;
             match envelope {
                 Ok(env) => {
-                    catalog::apply_product_seen(pool, env.event_id, topic, env.data.product_id)
-                        .await
+                    catalog::apply_product_seen(
+                        pool,
+                        env.event_id,
+                        topic,
+                        env.data.product_id,
+                        env.data.name.as_deref(),
+                    )
+                    .await
                 }
                 Err(outcome) => return Ok(outcome),
             }

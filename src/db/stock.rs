@@ -1,15 +1,19 @@
 //! Query tabel `stock` — sisa fisik per (sku, lokasi).
 //! Stock ditulis HANYA oleh trigger movement (migrations/0002); modul ini
-//! hanya membaca.
+//! hanya membaca. `product_name`/`variant_label` adalah LEFT JOIN cache
+//! `known_skus` (tiket #14) — NULL bila SKU tidak dikenal katalog
+//! (standalone), bukan syarat baris stock ada.
 
 use sqlx::PgExecutor;
 
-/// Sisa fisik satu (sku, lokasi).
+/// Sisa fisik satu (sku, lokasi) + tampilan manusiawi dari cache katalog.
 #[derive(Debug, Clone)]
 pub struct Stock {
     pub sku: String,
     pub location: String,
     pub qty: i64,
+    pub product_name: Option<String>,
+    pub variant_label: Option<String>,
 }
 
 /// Sisa stok satu (sku, lokasi) — `None` kalau sku itu belum pernah
@@ -22,9 +26,10 @@ pub async fn get(
     sqlx::query_as!(
         Stock,
         r#"
-        SELECT sku, location, qty
-        FROM stock
-        WHERE sku = $1 AND location = $2
+        SELECT s.sku, s.location, s.qty, ks.product_name, ks.variant_label
+        FROM stock s
+        LEFT JOIN known_skus ks ON ks.sku = s.sku
+        WHERE s.sku = $1 AND s.location = $2
         "#,
         sku,
         location,
@@ -41,10 +46,11 @@ pub async fn list_by_location(
     sqlx::query_as!(
         Stock,
         r#"
-        SELECT sku, location, qty
-        FROM stock
-        WHERE location = $1
-        ORDER BY sku
+        SELECT s.sku, s.location, s.qty, ks.product_name, ks.variant_label
+        FROM stock s
+        LEFT JOIN known_skus ks ON ks.sku = s.sku
+        WHERE s.location = $1
+        ORDER BY s.sku
         "#,
         location,
     )
@@ -57,9 +63,10 @@ pub async fn list_all(exec: impl PgExecutor<'_>) -> Result<Vec<Stock>, sqlx::Err
     sqlx::query_as!(
         Stock,
         r#"
-        SELECT sku, location, qty
-        FROM stock
-        ORDER BY sku, location
+        SELECT s.sku, s.location, s.qty, ks.product_name, ks.variant_label
+        FROM stock s
+        LEFT JOIN known_skus ks ON ks.sku = s.sku
+        ORDER BY s.sku, s.location
         "#,
     )
     .fetch_all(exec)
@@ -71,10 +78,11 @@ pub async fn list_by_sku(exec: impl PgExecutor<'_>, sku: &str) -> Result<Vec<Sto
     sqlx::query_as!(
         Stock,
         r#"
-        SELECT sku, location, qty
-        FROM stock
-        WHERE sku = $1
-        ORDER BY location
+        SELECT s.sku, s.location, s.qty, ks.product_name, ks.variant_label
+        FROM stock s
+        LEFT JOIN known_skus ks ON ks.sku = s.sku
+        WHERE s.sku = $1
+        ORDER BY s.location
         "#,
         sku,
     )
