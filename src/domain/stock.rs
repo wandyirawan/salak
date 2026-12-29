@@ -119,16 +119,27 @@ async fn record(pool: &PgPool, m: &NewMovement) -> Result<Uuid, DomainError> {
     // pernah menggagalkan movement — ceknya best-effort di katalog.
     crate::domain::catalog::warn_if_unknown(pool, &m.sku).await;
     let mut tx = pool.begin().await?;
-    let id = movement::insert(&mut *tx, m)
+    let id = record_in_tx(&mut tx, m).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Sisipkan movement + outbox-nya di dalam tx pemanggil (tanpa commit —
+/// urusan pemanggil). Dipakai [`record`] untuk satu movement dan
+/// `domain::opname` untuk banyak movement dalam SATU tx (tiket #16).
+pub(crate) async fn record_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    m: &NewMovement,
+) -> Result<Uuid, DomainError> {
+    let id = movement::insert(&mut **tx, m)
         .await
         .map_err(|e| classify(e, &m.sku, m.location_from.as_deref().unwrap_or(""), m.qty))?;
     // Baca balik dalam tx yang sama supaya envelope memakai baris nyata
     // (occurred_at default DB, bukan tebakan aplikasi).
-    let mv = movement::by_id(&mut *tx, id)
+    let mv = movement::by_id(&mut **tx, id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
-    crate::events::enqueue_stock_changed(&mut *tx, &mv).await?;
-    tx.commit().await?;
+    crate::events::enqueue_stock_changed(&mut **tx, &mv).await?;
     Ok(id)
 }
 

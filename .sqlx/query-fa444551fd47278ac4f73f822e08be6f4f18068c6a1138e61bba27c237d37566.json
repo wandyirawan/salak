@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT variant_label FROM known_skus WHERE sku = 'kaos-polo-merah'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "variant_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "known_skus",
+            "name": "variant_label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "fa444551fd47278ac4f73f822e08be6f4f18068c6a1138e61bba27c237d37566"
+}

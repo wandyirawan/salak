@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT direction::text AS dir, sku, qty, reference, reason, reference_type\n        FROM movement WHERE reference_id = 'OPN-100' ORDER BY sku\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "dir",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "sku",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "sku"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "qty",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "qty"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reference"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "reference_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movement",
+            "name": "reference_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "17ca8e3dd88760a8b05cfe565051817cc4186238cf00a2bf8450fcfc360254a8"
+}

@@ -215,6 +215,20 @@ async fn stock_adjust_tanpa_token_401(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test]
+async fn opname_tanpa_token_401(pool: sqlx::PgPool) {
+    // Tiket #16: POST /opname ikut gate mutasi yang sama.
+    let (iam_url, _) = spawn_iam(make_key().1).await;
+    let state = authed_state(pool, &iam_url).await;
+    let body = json!({
+        "opname_id": "OPN-AUTH",
+        "location": "1",
+        "counts": [{"sku": "kaos-01", "qty_physical": 1}],
+    });
+    let (status, _) = send_with_header(state, "POST", "/opname", Some(body), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
 async fn stock_in_role_tidak_diizinkan_403(pool: sqlx::PgPool) {
     let (enc, jwks) = make_key();
     let (iam_url, _) = spawn_iam(jwks).await;

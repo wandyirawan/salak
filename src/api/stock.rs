@@ -60,7 +60,7 @@ pub fn read_routes() -> Router<AppState> {
 
 /// `who` untuk baris movement: klaim `sub` dari token terverifikasi,
 /// fallback `system:duwet` hanya kalau middleware auth tidak terpasang.
-fn who(claims: Option<&Claims>) -> String {
+pub(crate) fn who(claims: Option<&Claims>) -> String {
     claims
         .and_then(|c| (!c.sub.is_empty()).then(|| c.sub.clone()))
         .unwrap_or_else(|| FALLBACK_WHO.to_string())

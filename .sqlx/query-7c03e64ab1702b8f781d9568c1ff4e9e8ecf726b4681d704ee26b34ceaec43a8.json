@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO processed_opname (opname_id, location, who)\n        VALUES ($1, $2, $3)\n        ON CONFLICT (opname_id) DO NOTHING\n        RETURNING opname_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "opname_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "processed_opname",
+            "name": "opname_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7c03e64ab1702b8f781d9568c1ff4e9e8ecf726b4681d704ee26b34ceaec43a8"
+}
