@@ -1,37 +1,146 @@
-//! Query tabel `known_skus` (tiket #13) — cache SKU dari event katalog
-//! lengkeng. Hanya SQL + tipe; keputusan bisnis (validasi, dedupe,
-//! peringatan) hidup di `domain::catalog` dan `domain::stock`.
+//! Query tabel `known_skus` (tiket #13) + tampilan manusiawinya
+//! (tiket #14: `product_name`, `variant_label`, staging
+//! `known_products`) — cache SKU dari event katalog lengkeng. Hanya
+//! SQL + tipe; keputusan bisnis (validasi, dedupe, peringatan)
+//! hidup di `domain::catalog` dan `domain::stock`.
 
 use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
+/// Satu SKU dikenal katalog — bentuk baca untuk API (#14).
+#[derive(Debug, Clone)]
+pub struct KnownSku {
+    pub sku: String,
+    pub product_id: Uuid,
+    pub variant_id: Uuid,
+    pub status: String,
+    pub product_name: Option<String>,
+    pub variant_label: Option<String>,
+}
+
 /// Upsert satu SKU dari `variant.created`: SKU yang sama dikirim ulang
-/// (event_id baru) menimpa product/variant/status terakhir, bukan menduplikasi.
+/// (event_id baru) menimpa product/variant/status/label terakhir, bukan
+/// menduplikasi. `product_name = None` (staging nama belum ada) tidak
+/// menimpa nama yang sudah tersimpan.
 pub async fn upsert(
     exec: impl PgExecutor<'_>,
     sku: &str,
     product_id: Uuid,
     variant_id: Uuid,
     status: &str,
+    product_name: Option<&str>,
+    variant_label: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
         r#"
-        INSERT INTO known_skus (sku, product_id, variant_id, status)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO known_skus (sku, product_id, variant_id, status, product_name, variant_label)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (sku) DO UPDATE
           SET product_id = EXCLUDED.product_id,
               variant_id = EXCLUDED.variant_id,
               status = EXCLUDED.status,
+              product_name = COALESCE(EXCLUDED.product_name, known_skus.product_name),
+              variant_label = EXCLUDED.variant_label,
               updated_at = now()
         "#,
         sku,
         product_id,
         variant_id,
         status,
+        product_name,
+        variant_label,
     )
     .execute(exec)
     .await?;
     Ok(())
+}
+
+/// Nama produk dari staging `known_products` (tiket #14): sumber nama
+/// saat `variant.created` tiba sebelum/sesudah `product.created`.
+pub async fn staged_product_name(
+    exec: impl PgExecutor<'_>,
+    product_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let row = sqlx::query_scalar!(
+        "SELECT product_name FROM known_products WHERE product_id = $1",
+        product_id,
+    )
+    .fetch_optional(exec)
+    .await?;
+    Ok(row)
+}
+
+/// Simpan nama produk ke staging + semua baris `known_skus` produk itu
+/// (event `product.created`/`updated`, tiket #14).
+pub async fn set_product_name(
+    exec: impl PgExecutor<'_>,
+    product_id: Uuid,
+    product_name: &str,
+) -> Result<(), sqlx::Error> {
+    // Satu statement: staging ditulis CTE-nya, update known_skus membaca
+    // hasil CTE. (Executor generik tidak bisa dipakai dua kali.)
+    sqlx::query!(
+        r#"
+        WITH staged AS (
+            INSERT INTO known_products (product_id, product_name)
+            VALUES ($1, $2)
+            ON CONFLICT (product_id) DO UPDATE
+              SET product_name = EXCLUDED.product_name, updated_at = now()
+            RETURNING product_name
+        )
+        UPDATE known_skus ks
+        SET product_name = staged.product_name, updated_at = now()
+        FROM staged
+        WHERE ks.product_id = $1
+        "#,
+        product_id,
+        product_name,
+    )
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
+/// Satu SKU dikenal. `None` = SKU tidak ada di cache.
+pub async fn get_by_sku(
+    exec: impl PgExecutor<'_>,
+    sku: &str,
+) -> Result<Option<KnownSku>, sqlx::Error> {
+    sqlx::query_as!(
+        KnownSku,
+        r#"
+        SELECT sku, product_id, variant_id, status, product_name, variant_label
+        FROM known_skus
+        WHERE sku = $1
+        "#,
+        sku,
+    )
+    .fetch_optional(exec)
+    .await
+}
+
+/// Daftar SKU dikenal yang masih aktif (bukan `archived`), urut SKU —
+/// kandidat sheet opname & autocomplete UI (tiket #14). Paging dibatasi
+/// pemanggil (`limit`/`offset`).
+pub async fn list_active(
+    exec: impl PgExecutor<'_>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<KnownSku>, sqlx::Error> {
+    sqlx::query_as!(
+        KnownSku,
+        r#"
+        SELECT sku, product_id, variant_id, status, product_name, variant_label
+        FROM known_skus
+        WHERE status <> 'archived'
+        ORDER BY sku
+        LIMIT $1 OFFSET $2
+        "#,
+        limit,
+        offset,
+    )
+    .fetch_all(exec)
+    .await
 }
 
 /// Tandai semua SKU satu produk sebagai `archived`. Kembalian: jumlah baris.

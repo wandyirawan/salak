@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH staged AS (\n            INSERT INTO known_products (product_id, product_name)\n            VALUES ($1, $2)\n            ON CONFLICT (product_id) DO UPDATE\n              SET product_name = EXCLUDED.product_name, updated_at = now()\n            RETURNING product_name\n        )\n        UPDATE known_skus ks\n        SET product_name = staged.product_name, updated_at = now()\n        FROM staged\n        WHERE ks.product_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fad256bf144e5c7cfc85376a171b3e951b3316c2f535d34aeeaeaa6214ea720"
+}

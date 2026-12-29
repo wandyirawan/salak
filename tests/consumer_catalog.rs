@@ -193,6 +193,64 @@ async fn product_created_tanpa_sku_tidak_menulis_cache(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn variant_label_dari_option_values_terurut(pool: PgPool) {
+    // Tiket #14: label varian disimpan di cache, terurut kunci.
+    let body = json!({
+        "event_id": Uuid::now_v7(),
+        "occurred_at": "2026-12-28T08:00:00Z",
+        "producer": "lengkeng",
+        "data": {
+            "variant_id": Uuid::now_v7(),
+            "product_id": Uuid::now_v7(),
+            "sku": "kaos-polo-merah",
+            "status": "active",
+            "option_values": {"warna": "merah", "ukuran": "L"},
+            "base_unit_id": null
+        }
+    })
+    .to_string()
+    .into_bytes();
+
+    let outcome = handle_catalog(&pool, TOPIC_VARIANT_CREATED, &body)
+        .await
+        .unwrap();
+    assert_eq!(outcome, HandleOutcome::Applied);
+
+    let label: String =
+        sqlx::query_scalar!("SELECT variant_label FROM known_skus WHERE sku = 'kaos-polo-merah'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .expect("label terisi");
+    assert_eq!(label, "ukuran: L · warna: merah");
+}
+
+#[sqlx::test]
+async fn option_values_bukan_object_masuk_dead_letter(pool: PgPool) {
+    let body = json!({
+        "event_id": Uuid::now_v7(),
+        "occurred_at": "2026-12-28T08:00:00Z",
+        "producer": "lengkeng",
+        "data": {
+            "variant_id": Uuid::now_v7(),
+            "product_id": Uuid::now_v7(),
+            "sku": "kaos-polo-merah",
+            "status": "active",
+            "option_values": ["merah"],
+            "base_unit_id": null
+        }
+    })
+    .to_string()
+    .into_bytes();
+
+    let outcome = handle_catalog(&pool, TOPIC_VARIANT_CREATED, &body)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, HandleOutcome::DeadLettered(_)));
+    assert_eq!(cache_status(&pool, "kaos-polo-merah").await, None);
+}
+
+#[sqlx::test]
 async fn movement_sku_asing_tetap_berhasil(pool: PgPool) {
     // Cache terisi katalog, lalu movement SKU yang tidak dikenal katalog:
     // peringatan saja — movement commit persis seperti sebelumnya.

@@ -67,6 +67,16 @@ movement = **warning saja** (keputusan terkunci): movement tetap berhasil
 persis seperti sebelumnya, dan cache kosong (standalone) = tanpa
 peringatan. Kode: `src/catalog_consumer.rs` + `src/domain/catalog.rs` +
 `src/db/known_sku.rs`. Kontrak di §7.
+**Cache human-readable (tiket #14):** `known_skus` diperluas (migrasi
+`0006`) dengan `product_name` + `variant_label` (dari `option_values`,
+format `kunci: nilai` terurut kunci) — tetap cache Postgres, tanpa
+Valkey/Redis. `product.created`/`updated` menyimpan nama ke staging
+`known_products` (event produk bisa datang sebelum variannya; payload
+varian tidak membawa nama) lalu menyalinnya ke baris `known_skus`.
+`/inventory` + `/inventory/transactions` mengekspos nama/label
+(null bila SKU asing), dan `GET /known-skus?limit=&offset=` mendaftar
+SKU dikenal yang masih aktif (arsip tersaring) untuk sheet opname &
+autocomplete.
 
 **Belum ada: registry pomace (skeleton di pomace; enforcement scope-based,
 salak memakai gate role `MUTATING_ROLES` dulu — tiket menyusul).**
@@ -82,8 +92,9 @@ menunjuk katalog.
 |---|---|---|---|---|
 | `/stock-in` | POST | `{sku, quantity, warehouse_id (angka|string), reference_id?, notes?, location?}` | baris movement `{id: uuid, direction, sku, location_from, location_to, qty, reference, reason, who, occurred_at}` | 400 `{"detail": "..."}`; 500 `{"detail": "Internal server error"}` |
 | `/stock-out` | POST | idem | idem | 400 `{"detail": "Insufficient stock"}` (stok kurang — teks persis totem) |
-| `/inventory` | GET | `?sku=&location=` (sku kosong = semua) | array `{sku, location, qty, real_qty}`; sku tak dikenal → 404 `{"detail": "SKU not found"}` | 400/404/500 |
-| `/inventory/transactions` | GET | `?limit=` (default 50, maks 200), `?sku=` | array baris compat duwet | 400/500 |
+| `/inventory` | GET | `?sku=&location=` (sku kosong = semua) | array `{sku, location, qty, real_qty, product_name, variant_label}` (nama/label cache #14, null bila SKU asing); sku tak dikenal → 404 `{"detail": "SKU not found"}` | 400/404/500 |
+| `/inventory/transactions` | GET | `?limit=` (default 50, maks 200), `?sku=` | array baris compat duwet + `product_name`/`variant_label` (#14) | 400/500 |
+| `/known-skus` | GET | `?limit=` (default 100, maks 500), `?offset=` (default 0) | array SKU dikenal katalog yang aktif `{sku, product_id, variant_id, status, product_name, variant_label}` (#14) | 500 |
 
 Shim compat yang disengaja (jangan dihapus sampai duwet dimigrasi):
 
@@ -95,7 +106,8 @@ Shim compat yang disengaja (jangan dihapus sampai duwet dimigrasi):
   baris respons (bukan identitas), `product_id`/`warehouse_id` = 0.
   Identitas nyata: `movement_id` (uuid v7); kaki lokasi: `location_from`/
   `location_to`; `delta_qty` bertanda (`out` negatif, `transfer` 0 karena
-  dua kaki, lainnya positif); `product_name` = null (milik katalog).
+  dua kaki, lainnya positif); `product_name` = null bila SKU tidak ada
+di cache `known_skus` (#14; sebelumnya selalu null).
 - **`who` = klaim `sub` token** (tiket #7). Fallback `system:duwet` hanya
   menyala saat middleware auth tidak terpasang (dev tanpa env `IAM_*`);
   `sub` wajib di validasi pomace, jadi dengan token valid `who` selalu sub.
@@ -189,7 +201,8 @@ config.rs  state.rs  startup.rs  infrastruktur
 ├── compose.yaml               # postgres 18 dev (5435) + nats dev (4225, tiket #8)
 ├── Makefile                   # db, nats, dev, migrate, prepare, test, clippy
 ├── migrations/                # 0001 stock+movement, 0002 trigger (#5), 0003 outbox (#8),
-│                              # 0004 konsumen GR (#11), 0005 known_skus (#13)
+│                              # 0004 konsumen GR (#11), 0005 known_skus (#13),
+│                              # 0006 known_skus human-readable (#14)
 ├── src/
 │   ├── main.rs                # parse CLI → serve | migrate
 │   ├── lib.rs                 # deklarasi modul (crate lib, untuk tests/)
@@ -204,7 +217,7 @@ config.rs  state.rs  startup.rs  infrastruktur
 │   ├── db/movement.rs         # insert + riwayat movement (tiket #5/#6)
 │   ├── db/stock.rs            # baca stock (tiket #5)
 │   ├── db/outbox.rs           # event_outbox: enqueue/poll/mark (tiket #8)
-│   ├── db/known_sku.rs        # cache known_skus: upsert/arsip/status (tiket #13)
+│   ├── db/known_sku.rs        # cache known_skus: upsert/arsip/status + nama/label (#13/#14)
 │   ├── catalog_consumer.rs    # konsumen rumman.catalog.* (tiket #13)
 │   ├── domain/catalog.rs      # use-case cache katalog + warn SKU asing (#13)
 │   ├── domain/goods_receipt.rs # use-case GR -> movement (tiket #11)
@@ -347,18 +360,24 @@ Salak juga **konsumen katalog** (tiket #13, producer lengkeng):
 - `rumman.catalog.variant.created` → upsert `known_skus`
   (`data` = `{variant_id, product_id, sku, status, option_values,
   base_unit_id}`; `event_id` = id varian). Satu-satunya event pembawa SKU.
+  Label varian (#14) = `option_values` terurut kunci `kunci: nilai`.
 - `rumman.catalog.product.archived` → semua baris `known_skus` produk itu
   (`data.product_id`) berstatus `archived`.
-- `rumman.catalog.product.created` / `product.updated` → dedupe saja di
-  `processed_events`, tanpa baris cache (payload produk tidak membawa SKU;
-  SKU menyusul lewat `variant.created`).
+- `rumman.catalog.product.created` / `product.updated` → nama produk
+  (`data.name`, #14) disimpan ke staging `known_products` + disalin ke
+  baris `known_skus` yang sudah ada; tanpa SKU tetap tanpa baris
+  `known_skus` (payload produk tidak membawa SKU; SKU menyusul lewat
+  `variant.created`).
 
 Stream `RUMMAN_CATALOG` (jambu), durable `salak-catalog`, filter
 `rumman.catalog.>`. Payload tidak sah (sku bukan slug, field wajib hilang,
 topik tak dikenal) → `consumer_dead_letter` disimpan utuh + ACK; error DB
 sementara → tidak di-ACK (JetStream retry). Skema `known_skus` (0005):
 `sku` PK (CHECK slug sama dengan `stock`/`movement`), `product_id`,
-`variant_id`, `status` teks bebas dari katalog, `seen_at`/`updated_at`.
+`variant_id`, `status` teks bebas dari katalog, `seen_at`/`updated_at`;
+0006 menambah `product_name`/`variant_label` nullable + staging
+`known_products` (`product_id` PK, `product_name`) untuk nama yang
+datang sebelum SKU-nya.
 
 **Aturan peringatan SKU (keputusan terkunci):** di jalur pembuatan movement
 (`domain::stock::record` — mencakup stock-in/out/transfer/adjust/return),

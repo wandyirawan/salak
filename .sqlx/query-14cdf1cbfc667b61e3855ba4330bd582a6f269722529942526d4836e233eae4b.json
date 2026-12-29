@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT sku, location, qty\n        FROM stock\n        WHERE location = $1\n        ORDER BY sku\n        ",
+  "query": "\n        SELECT s.sku, s.location, s.qty, ks.product_name, ks.variant_label\n        FROM stock s\n        LEFT JOIN known_skus ks ON ks.sku = s.sku\n        WHERE s.sku = $1\n        ORDER BY s.location\n        ",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,28 @@
             "name": "qty"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "product_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "known_skus",
+            "name": "product_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "variant_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "known_skus",
+            "name": "variant_label"
+          }
+        }
       }
     ],
     "parameters": {
@@ -45,8 +67,10 @@
     "nullable": [
       false,
       false,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "16b6f8d61093595a3842b9b7d9241d5a0c28acf3251a8a3a4143f392547b675e"
+  "hash": "14cdf1cbfc667b61e3855ba4330bd582a6f269722529942526d4836e233eae4b"
 }
