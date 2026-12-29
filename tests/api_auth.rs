@@ -201,6 +201,20 @@ async fn stock_in_tanpa_token_401(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test]
+async fn stock_adjust_tanpa_token_401(pool: sqlx::PgPool) {
+    // Tiket #15: /stock-adjust ikut gate mutasi yang sama (JWT + role).
+    let (iam_url, _) = spawn_iam(make_key().1).await;
+    let state = authed_state(pool, &iam_url).await;
+    let body = json!({
+        "sku": "kaos-01",
+        "delta": 1,
+        "warehouse_id": 1,
+    });
+    let (status, _) = send_with_header(state, "POST", "/stock-adjust", Some(body), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
 async fn stock_in_role_tidak_diizinkan_403(pool: sqlx::PgPool) {
     let (enc, jwks) = make_key();
     let (iam_url, _) = spawn_iam(jwks).await;

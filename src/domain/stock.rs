@@ -27,6 +27,10 @@ pub enum DomainError {
         location: String,
         requested: i64,
     },
+    /// Delta adjust nol tidak punya makna di buku kas (tiket #15).
+    DeltaMustBeNonZero,
+    /// Delta di luar rentang `i64` magnitudonya (hanya `i64::MIN`).
+    DeltaOutOfRange,
     /// Error DB lain diteruskan apa adanya.
     Database(sqlx::Error),
 }
@@ -44,6 +48,8 @@ impl std::fmt::Display for DomainError {
             } => {
                 write!(f, "stok tidak cukup: {sku} di {location} minta {requested}")
             }
+            Self::DeltaMustBeNonZero => write!(f, "delta adjust tidak boleh nol"),
+            Self::DeltaOutOfRange => write!(f, "delta adjust di luar rentang i64"),
             Self::Database(e) => write!(f, "db: {e}"),
         }
     }
@@ -218,6 +224,7 @@ pub async fn adjust(
     location: &str,
     qty: i64,
     who: &str,
+    reference: Option<&str>,
     reason: Option<&str>,
 ) -> Result<Uuid, DomainError> {
     record_movement(
@@ -228,10 +235,53 @@ pub async fn adjust(
         Some(location.to_string()),
         qty,
         who,
-        None,
+        reference,
         reason,
     )
     .await
+}
+
+/// Koreksi stok bertanda (tiket #15, route `POST /stock-adjust`): delta
+/// positif → movement `adjust`; delta negatif → movement `out` dengan
+/// magnitude sama dan reason opname (notes pemanggil bila diisi,
+/// selain itu persis `"opname"`). Qty per movement selalu > 0.
+/// Delta 0 ditolak sebelum menyentuh DB; stok kurang ditolak trigger
+/// (SL001) seperti `stock_out`. Satu movement = satu tx + outbox,
+/// pola [`record`]; SKU asing tetap warning-only (#13).
+#[allow(clippy::too_many_arguments)]
+pub async fn stock_adjust(
+    pool: &PgPool,
+    sku: &str,
+    location: &str,
+    delta: i64,
+    who: &str,
+    reference: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Uuid, DomainError> {
+    if delta == 0 {
+        return Err(DomainError::DeltaMustBeNonZero);
+    }
+    if delta < 0 {
+        let magnitude = delta.checked_neg().ok_or(DomainError::DeltaOutOfRange)?;
+        let effective_reason = match reason {
+            Some(r) if !r.trim().is_empty() => Some(r),
+            _ => Some("opname"),
+        };
+        record_movement(
+            pool,
+            Direction::Out,
+            sku,
+            Some(location.to_string()),
+            None,
+            magnitude,
+            who,
+            reference,
+            effective_reason,
+        )
+        .await
+    } else {
+        adjust(pool, sku, location, delta, who, reference, reason).await
+    }
 }
 
 /// Jual/keluar: `out` — stok turun di `location_from`; trigger menolak
