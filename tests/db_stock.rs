@@ -383,6 +383,7 @@ async fn rekonsiliasi_stock_sama_dengan_akumulasi_movement(pool: PgPool) -> sqlx
         "gudang-jkt",
         3,
         "user:faiz",
+        None,
         Some("opname lebih"),
     )
     .await

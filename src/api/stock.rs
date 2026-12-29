@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `POST /stock-in` | ✅ | request `{sku, quantity, warehouse_id, reference_id}` |
 //! | `POST /stock-out` | ✅ | idem; error `{"detail":"Insufficient stock"}` 400 |
+//! | `POST /stock-adjust` | — | delta bertanda (#15): >0 `adjust`, <0 `out` opname |
 //! | `GET /inventory?sku=` | ✅ | array of `{sku, location, qty, real_qty}` |
 //! | `GET /inventory/transactions?limit=` | ✅ | array baris compat duwet |
 //!
@@ -45,6 +46,7 @@ pub fn mutating_routes() -> Router<AppState> {
     Router::new()
         .route("/stock-in", post(stock_in))
         .route("/stock-out", post(stock_out))
+        .route("/stock-adjust", post(stock_adjust))
 }
 
 /// Route baca: tetap terbuka (duwet TUI masih kirim token kosong sampai
@@ -75,6 +77,10 @@ impl From<DomainError> for ApiError {
                 StatusCode::BAD_REQUEST,
                 "quantity must be a positive integer".into(),
             ),
+            DomainError::DeltaMustBeNonZero => {
+                (StatusCode::BAD_REQUEST, "delta must not be zero".into())
+            }
+            DomainError::DeltaOutOfRange => (StatusCode::BAD_REQUEST, "delta out of range".into()),
             DomainError::InvalidSku(s) => (StatusCode::BAD_REQUEST, format!("invalid sku: {s}")),
             DomainError::SameLocation => (
                 StatusCode::BAD_REQUEST,
@@ -120,38 +126,46 @@ struct StockMove {
     notes: Option<String>,
 }
 
-impl StockMove {
-    /// Resolusi lokasi tunggal: `location` teks menang, lalu `warehouse_id`
-    /// dipetakan 1:1 ke string lokasi (`1` → lokasi `"1"`).
-    fn location(&self) -> Result<String, ApiError> {
-        if let Some(loc) = self.location.as_deref().map(str::trim)
-            && !loc.is_empty()
-        {
-            return Ok(loc.to_string());
-        }
-        match &self.warehouse_id {
-            Some(WarehouseRef::Id(n)) => n.as_i64().map(|i| i.to_string()).ok_or_else(|| {
-                ApiError(
-                    StatusCode::BAD_REQUEST,
-                    "warehouse_id must be an integer".into(),
-                )
-            }),
-            Some(WarehouseRef::Name(s)) => {
-                let s = s.trim();
-                if s.is_empty() {
-                    Err(ApiError(
-                        StatusCode::BAD_REQUEST,
-                        "warehouse_id must not be empty".into(),
-                    ))
-                } else {
-                    Ok(s.to_string())
-                }
-            }
-            None => Err(ApiError(
+/// Resolusi lokasi tunggal: `location` teks menang, lalu `warehouse_id`
+/// dipetakan 1:1 ke string lokasi (`1` → lokasi `"1"`). Dipakai bersama
+/// `StockMove` (#6) dan `StockAdjust` (#15).
+fn resolve_location(
+    location: &Option<String>,
+    warehouse_id: &Option<WarehouseRef>,
+) -> Result<String, ApiError> {
+    if let Some(loc) = location.as_deref().map(str::trim)
+        && !loc.is_empty()
+    {
+        return Ok(loc.to_string());
+    }
+    match warehouse_id {
+        Some(WarehouseRef::Id(n)) => n.as_i64().map(|i| i.to_string()).ok_or_else(|| {
+            ApiError(
                 StatusCode::BAD_REQUEST,
-                "warehouse_id is required".into(),
-            )),
+                "warehouse_id must be an integer".into(),
+            )
+        }),
+        Some(WarehouseRef::Name(s)) => {
+            let s = s.trim();
+            if s.is_empty() {
+                Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "warehouse_id must not be empty".into(),
+                ))
+            } else {
+                Ok(s.to_string())
+            }
         }
+        None => Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "warehouse_id is required".into(),
+        )),
+    }
+}
+
+impl StockMove {
+    fn location(&self) -> Result<String, ApiError> {
+        resolve_location(&self.location, &self.warehouse_id)
     }
 }
 
@@ -205,6 +219,66 @@ async fn stock_out(
         &who(claims.as_ref().map(|c| &c.0)),
         body.reference_id.as_deref(),
         body.notes.as_deref(),
+    )
+    .await?;
+    read_back(state, id).await
+}
+
+/// Request `POST /stock-adjust` (tiket #15): koreksi bertanda.
+/// `{sku, delta (non-nol), location|warehouse_id, reference|reference_id?,
+/// notes|reason?}` — `reference`/`notes` menang atas alias lamanya
+/// (`reference_id`/`reason` tetap diterima supaya gaya body duwet bisa
+/// dipakai apa adanya). Delta > 0 dicatat `adjust`, < 0 dicatat `out`
+/// reason opname (domain yang memecah, lihat `domain::stock::stock_adjust`).
+#[derive(Debug, Deserialize)]
+struct StockAdjust {
+    sku: String,
+    delta: i64,
+    #[serde(default)]
+    warehouse_id: Option<WarehouseRef>,
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
+    reference: Option<String>,
+    #[serde(default)]
+    reference_id: Option<String>,
+    #[serde(default)]
+    notes: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+impl StockAdjust {
+    fn location(&self) -> Result<String, ApiError> {
+        resolve_location(&self.location, &self.warehouse_id)
+    }
+
+    fn reference(&self) -> Option<&str> {
+        self.reference.as_deref().or(self.reference_id.as_deref())
+    }
+
+    fn notes(&self) -> Option<&str> {
+        self.notes.as_deref().or(self.reason.as_deref())
+    }
+}
+
+/// `POST /stock-adjust` — koreksi stok bertanda (tiket #15). Gate sama
+/// seperti stock-in/out (route mutasi di `api::routes`); `who` dari
+/// klaim `sub`. Respons baris movement seperti route mutasi lain.
+async fn stock_adjust(
+    state: State<AppState>,
+    claims: Option<Extension<Claims>>,
+    Json(body): Json<StockAdjust>,
+) -> Result<Json<stock::Movement>, ApiError> {
+    let location = body.location()?;
+    let id = stock::stock_adjust(
+        &state.pool,
+        &body.sku,
+        &location,
+        body.delta,
+        &who(claims.as_ref().map(|c| &c.0)),
+        body.reference(),
+        body.notes(),
     )
     .await?;
     read_back(state, id).await

@@ -77,6 +77,14 @@ varian tidak membawa nama) lalu menyalinnya ke baris `known_skus`.
 (null bila SKU asing), dan `GET /known-skus?limit=&offset=` mendaftar
 SKU dikenal yang masih aktif (arsip tersaring) untuk sheet opname &
 autocomplete.
+**Koreksi bertanda (tiket #15):** `POST /stock-adjust` (gate mutasi sama
+seperti stock-in/out) menerima `delta` non-nol + sku + lokasi +
+`reference`/`reference_id` + `notes`/`reason`. Delta > 0 dicatat
+movement `adjust` (domain `adjust()` kini menerima reference); delta
+< 0 dicatat `out` reason opname (notes pemanggil bila diisi) dengan
+magnitude sama — qty per movement selalu > 0. Delta 0 = 400; stok
+kurang ditolak trigger (rollback tanpa outbox); SKU asing tetap
+warning-only.
 
 **Belum ada: registry pomace (skeleton di pomace; enforcement scope-based,
 salak memakai gate role `MUTATING_ROLES` dulu — tiket menyusul).**
@@ -92,6 +100,7 @@ menunjuk katalog.
 |---|---|---|---|---|
 | `/stock-in` | POST | `{sku, quantity, warehouse_id (angka|string), reference_id?, notes?, location?}` | baris movement `{id: uuid, direction, sku, location_from, location_to, qty, reference, reason, who, occurred_at}` | 400 `{"detail": "..."}`; 500 `{"detail": "Internal server error"}` |
 | `/stock-out` | POST | idem | idem | 400 `{"detail": "Insufficient stock"}` (stok kurang — teks persis totem) |
+| `/stock-adjust` | POST | `{sku, delta (non-nol), location\|warehouse_id, reference\|reference_id?, notes\|reason?}` | baris movement (`adjust` bila delta > 0; `out` reason opname bila < 0), qty selalu > 0 | 400 delta nol / `{"detail": "Insufficient stock"}` |
 | `/inventory` | GET | `?sku=&location=` (sku kosong = semua) | array `{sku, location, qty, real_qty, product_name, variant_label}` (nama/label cache #14, null bila SKU asing); sku tak dikenal → 404 `{"detail": "SKU not found"}` | 400/404/500 |
 | `/inventory/transactions` | GET | `?limit=` (default 50, maks 200), `?sku=` | array baris compat duwet + `product_name`/`variant_label` (#14) | 400/500 |
 | `/known-skus` | GET | `?limit=` (default 100, maks 500), `?offset=` (default 0) | array SKU dikenal katalog yang aktif `{sku, product_id, variant_id, status, product_name, variant_label}` (#14) | 500 |
@@ -123,7 +132,7 @@ semua request berikutnya membawa header `Authorization: Bearer <token>`
   wajib, refresh sekali saat `kid` tak dikenal). `AuthState::from_config`
   fetch JWKS sekali di boot — gagal = mati di boot (fail-closed).
 - **Gate mutasi**: middleware hanya dipasang pada `POST /stock-in` +
-  `POST /stock-out`; role token dicek terhadap `MUTATING_ROLES` (default
+  `POST /stock-out` + `POST /stock-adjust` (#15); role token dicek terhadap `MUTATING_ROLES` (default
   `admin,superadmin`). Route baca (`GET /inventory*`) tetap terbuka —
   disengaja, karena duwet masih kirim token kosong (`app.token` belum
   di-wire lewat channel di TUI-nya); kalau semua route dijaga sekarang,
@@ -212,7 +221,7 @@ config.rs  state.rs  startup.rs  infrastruktur
 │   ├── startup.rs             # build_app() → Router; run() → serve + spawn worker
 │   ├── api.rs                 # router: gate auth mutasi + route parity duwet
 │   ├── api/auth.rs            # proxy /auth/login → IAM (app_slug salak)
-│   ├── api/stock.rs           # handler /stock-in|out, /inventory*, error `{"detail"}`
+│   ├── api/stock.rs           # handler /stock-in|out|adjust, /inventory*, /known-skus, error `{"detail"}`
 │   ├── db.rs                  # pool init (eager + lazy)
 │   ├── db/movement.rs         # insert + riwayat movement (tiket #5/#6)
 │   ├── db/stock.rs            # baca stock (tiket #5)
