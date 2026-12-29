@@ -85,6 +85,18 @@ movement `adjust` (domain `adjust()` kini menerima reference); delta
 magnitude sama — qty per movement selalu > 0. Delta 0 = 400; stok
 kurang ditolak trigger (rollback tanpa outbox); SKU asing tetap
 warning-only.
+**Opname-lite UMKM (tiket #16):** TANPA sesi/draft/approve/freeze.
+`GET /opname-sheet?location=&limit=&offset=` mendaftar semua SKU
+dikenal yang aktif (termasuk qty 0) × qty sistem per lokasi.
+`POST /opname` (gate mutasi sama) menerima `opname_id` (idempotency
+key klien, wajib), `location`, `counts: [{sku, qty_physical}]`,
+`reference`/`notes` opsional — hanya varians diterapkan sebagai
+movement `adjust`/`out` reason opname dalam SATU tx bersama klaim
+`processed_opname` (migrasi `0007`) + outbox per movement. Replay
+`opname_id` sama = sukses `duplicate: true` tanpa movement ganda;
+gagal validasi (qty_physical < 0, SKU ganda, SKU di luar `known_skus`
+atau `archived` — di jalur opname ini error per baris, bukan
+warning-only) = rollback utuh nol movement, klaim ikut hilang.
 
 **Belum ada: registry pomace (skeleton di pomace; enforcement scope-based,
 salak memakai gate role `MUTATING_ROLES` dulu — tiket menyusul).**
@@ -104,6 +116,8 @@ menunjuk katalog.
 | `/inventory` | GET | `?sku=&location=` (sku kosong = semua) | array `{sku, location, qty, real_qty, product_name, variant_label}` (nama/label cache #14, null bila SKU asing); sku tak dikenal → 404 `{"detail": "SKU not found"}` | 400/404/500 |
 | `/inventory/transactions` | GET | `?limit=` (default 50, maks 200), `?sku=` | array baris compat duwet + `product_name`/`variant_label` (#14) | 400/500 |
 | `/known-skus` | GET | `?limit=` (default 100, maks 500), `?offset=` (default 0) | array SKU dikenal katalog yang aktif `{sku, product_id, variant_id, status, product_name, variant_label}` (#14) | 500 |
+| `/opname-sheet` | GET | `?location=` (wajib), `?limit=` (default 100, maks 500), `?offset=` | array `{sku, location, qty_system, product_name, variant_label}` — semua SKU dikenal aktif incl. qty 0 (#16) | 400/500 |
+| `/opname` | POST | `{opname_id, location, counts: [{sku, qty_physical}], reference?, notes?\|reason?}` | `{opname_id, location, duplicate, applied: [{sku, qty_system, qty_physical, delta, movement_id}], movements_applied}` (#16) | 400 (validasi per baris)/500 |
 
 Shim compat yang disengaja (jangan dihapus sampai duwet dimigrasi):
 
@@ -132,7 +146,7 @@ semua request berikutnya membawa header `Authorization: Bearer <token>`
   wajib, refresh sekali saat `kid` tak dikenal). `AuthState::from_config`
   fetch JWKS sekali di boot — gagal = mati di boot (fail-closed).
 - **Gate mutasi**: middleware hanya dipasang pada `POST /stock-in` +
-  `POST /stock-out` + `POST /stock-adjust` (#15); role token dicek terhadap `MUTATING_ROLES` (default
+  `POST /stock-out` + `POST /stock-adjust` (#15) + `POST /opname` (#16); role token dicek terhadap `MUTATING_ROLES` (default
   `admin,superadmin`). Route baca (`GET /inventory*`) tetap terbuka —
   disengaja, karena duwet masih kirim token kosong (`app.token` belum
   di-wire lewat channel di TUI-nya); kalau semua route dijaga sekarang,
@@ -211,7 +225,8 @@ config.rs  state.rs  startup.rs  infrastruktur
 ├── Makefile                   # db, nats, dev, migrate, prepare, test, clippy
 ├── migrations/                # 0001 stock+movement, 0002 trigger (#5), 0003 outbox (#8),
 │                              # 0004 konsumen GR (#11), 0005 known_skus (#13),
-│                              # 0006 known_skus human-readable (#14)
+│                              # 0006 known_skus human-readable (#14),
+│                              # 0007 processed_opname (#16)
 ├── src/
 │   ├── main.rs                # parse CLI → serve | migrate
 │   ├── lib.rs                 # deklarasi modul (crate lib, untuk tests/)
@@ -222,13 +237,16 @@ config.rs  state.rs  startup.rs  infrastruktur
 │   ├── api.rs                 # router: gate auth mutasi + route parity duwet
 │   ├── api/auth.rs            # proxy /auth/login → IAM (app_slug salak)
 │   ├── api/stock.rs           # handler /stock-in|out|adjust, /inventory*, /known-skus, error `{"detail"}`
+│   ├── api/opname.rs          # handler /opname-sheet + /opname (tiket #16)
 │   ├── db.rs                  # pool init (eager + lazy)
 │   ├── db/movement.rs         # insert + riwayat movement (tiket #5/#6)
 │   ├── db/stock.rs            # baca stock (tiket #5)
 │   ├── db/outbox.rs           # event_outbox: enqueue/poll/mark (tiket #8)
-│   ├── db/known_sku.rs        # cache known_skus: upsert/arsip/status + nama/label (#13/#14)
+│   ├── db/known_sku.rs        # cache known_skus: upsert/arsip/status + nama/label + sheet (#13/#14/#16)
+│   ├── db/opname.rs           # klaim processed_opname (tiket #16)
 │   ├── catalog_consumer.rs    # konsumen rumman.catalog.* (tiket #13)
 │   ├── domain/catalog.rs      # use-case cache katalog + warn SKU asing (#13)
+│   ├── domain/opname.rs       # use-case opname-lite: sheet + apply varians satu tx (#16)
 │   ├── domain/goods_receipt.rs # use-case GR -> movement (tiket #11)
 │   ├── domain/stock.rs        # use-case stok; record() = movement + outbox SATU tx
 │   └── events.rs              # envelope v0 + worker outbox → NATS (tiket #8)

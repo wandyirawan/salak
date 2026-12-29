@@ -1,0 +1,61 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT ks.sku, ks.product_name, ks.variant_label,\n               COALESCE(s.qty, 0)::bigint AS qty_system\n        FROM known_skus ks\n        LEFT JOIN stock s ON s.sku = ks.sku AND s.location = $1\n        WHERE ks.status <> 'archived'\n        ORDER BY ks.sku\n        LIMIT $2 OFFSET $3\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sku",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "known_skus",
+            "name": "sku"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "product_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "known_skus",
+            "name": "product_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "variant_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "known_skus",
+            "name": "variant_label"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "qty_system",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "613eabd06bd1324b12bfd41d97123642866bfc49ff136f8ef27ea6ce507fa64a"
+}

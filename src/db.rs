@@ -4,6 +4,7 @@
 
 pub mod known_sku;
 pub mod movement;
+pub mod opname;
 pub mod outbox;
 pub mod stock;
 

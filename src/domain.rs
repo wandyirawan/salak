@@ -3,4 +3,5 @@
 
 pub mod catalog;
 pub mod goods_receipt;
+pub mod opname;
 pub mod stock;

@@ -101,24 +101,6 @@ pub async fn set_product_name(
     Ok(())
 }
 
-/// Satu SKU dikenal. `None` = SKU tidak ada di cache.
-pub async fn get_by_sku(
-    exec: impl PgExecutor<'_>,
-    sku: &str,
-) -> Result<Option<KnownSku>, sqlx::Error> {
-    sqlx::query_as!(
-        KnownSku,
-        r#"
-        SELECT sku, product_id, variant_id, status, product_name, variant_label
-        FROM known_skus
-        WHERE sku = $1
-        "#,
-        sku,
-    )
-    .fetch_optional(exec)
-    .await
-}
-
 /// Daftar SKU dikenal yang masih aktif (bukan `archived`), urut SKU —
 /// kandidat sheet opname & autocomplete UI (tiket #14). Paging dibatasi
 /// pemanggil (`limit`/`offset`).
@@ -159,6 +141,65 @@ pub async fn mark_product_archived(
     .execute(exec)
     .await?;
     Ok(res.rows_affected())
+}
+
+/// Satu baris sheet opname (tiket #16): SKU dikenal katalog × qty
+/// sistem di satu lokasi. `qty_system` 0 bila SKU belum punya stock di
+/// lokasi itu — sheet memang harus memuat SKU qty-0 supaya fisik yang
+/// tak tercatat tetap bisa dihitung.
+#[derive(Debug, Clone)]
+pub struct OpnameSheetRow {
+    pub sku: String,
+    pub product_name: Option<String>,
+    pub variant_label: Option<String>,
+    /// `Some(0)` juga mungkin dari COALESCE; `None` hanya bila driver
+    /// membaca ekspresi sebagai nullable — domain memetakan ke 0.
+    pub qty_system: Option<i64>,
+}
+
+/// Sheet opname satu lokasi: semua SKU dikenal yang masih aktif
+/// (produk `archived` tersaring, sama seperti `/known-skus`), urut SKU.
+/// Paging dibatasi pemanggil (`limit`/`offset`).
+pub async fn opname_sheet(
+    exec: impl PgExecutor<'_>,
+    location: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<OpnameSheetRow>, sqlx::Error> {
+    sqlx::query_as!(
+        OpnameSheetRow,
+        r#"
+        SELECT ks.sku, ks.product_name, ks.variant_label,
+               COALESCE(s.qty, 0)::bigint AS qty_system
+        FROM known_skus ks
+        LEFT JOIN stock s ON s.sku = ks.sku AND s.location = $1
+        WHERE ks.status <> 'archived'
+        ORDER BY ks.sku
+        LIMIT $2 OFFSET $3
+        "#,
+        location,
+        limit,
+        offset,
+    )
+    .fetch_all(exec)
+    .await
+}
+
+/// Kunci baris satu SKU (`SELECT ... FOR UPDATE`) dan kembalikan
+/// statusnya — dipakai apply opname (tiket #16) supaya dua opname
+/// konkuren untuk SKU yang sama terserialisasi di sini: transaksi kedua
+/// menunggu, lalu membaca qty sistem yang sudah termasuk varians
+/// pertama (bukan snapshot basi yang sama). `None` = tidak dikenal.
+pub async fn lock_status_by_sku(
+    exec: impl PgExecutor<'_>,
+    sku: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT status FROM known_skus WHERE sku = $1 FOR UPDATE",
+        sku,
+    )
+    .fetch_optional(exec)
+    .await
 }
 
 /// Status cache satu SKU. `None` = SKU tidak ada di cache.
